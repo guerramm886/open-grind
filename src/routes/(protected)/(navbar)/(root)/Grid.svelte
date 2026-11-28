@@ -282,6 +282,13 @@
 
 	$effect(() => gridState.attachView());
 
+	// "Mostrar solo a los que les hablé… sin álbum": bring them in from the
+	// chats, even when they aren't among the nearby profiles.
+	$effect(() => {
+		if (!gridState.onlyUnansweredNoAlbum || gridState.loading) return;
+		gridState.includeProfiles(replyStatus.unansweredNoAlbumIds());
+	});
+
 	$effect(() => {
 		const query = gridState.searchText.trim();
 		const ids = gridState.items.map((item) => item.id);
@@ -440,6 +447,12 @@
 			{/if}
 		{/if}
 		{#if sendStatus}<p role="status">{sendStatus}</p>{/if}
+		{#if gridState.onlyUnansweredNoAlbum && replyStatus.scanning}
+			<p role="status" class="w-full text-sm text-muted-foreground">
+				Revisando tus chats… las personas van apareciendo a medida que
+				las encuentra.
+			</p>
+		{/if}
 	</div>
 	<div
 		bind:this={gridElement}

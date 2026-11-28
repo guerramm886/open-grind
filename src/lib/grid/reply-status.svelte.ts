@@ -66,6 +66,13 @@ class ReplyStatus {
 		);
 	}
 
+	/** Everyone `unansweredNoAlbum` matches, wherever they are. */
+	unansweredNoAlbumIds(): number[] {
+		return Object.keys(this.#byProfile)
+			.map(Number)
+			.filter((id) => this.unansweredNoAlbum(id));
+	}
+
 	/** An album was just shared from here: they move to the album filter. */
 	markSharedAlbum(profileId: number): void {
 		const status = this.#byProfile[profileId];

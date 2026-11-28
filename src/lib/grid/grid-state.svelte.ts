@@ -443,6 +443,29 @@ class GridState {
 		this.nextPage = result.nextPage;
 	}
 
+	/**
+	 * Put these people in the grid even if they aren't nearby (for "mostrar
+	 * solo a los que les hablé…"); they load like any other tile.
+	 */
+	includeProfiles(ids: readonly number[]): void {
+		const have = new Set(this.items.map((item) => item.id));
+		const missing = ids.filter(
+			(id) => !have.has(id) && !swipeDecisions.isNope(id),
+		);
+		if (missing.length === 0) return;
+		this.items = [
+			...this.items,
+			...missing.map(
+				(id): GridProfile => ({
+					type: "lazy",
+					id,
+					unread: null,
+					isVisiting: false,
+				}),
+			),
+		];
+	}
+
 	async resolveProfile(id: number): Promise<void> {
 		if (this.#resolvingIds.has(id)) return;
 		this.#resolvingIds.add(id);
