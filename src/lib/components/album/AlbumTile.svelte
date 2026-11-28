@@ -73,7 +73,7 @@
 				variant="outline"
 				class="border-white/10 bg-muted/80"
 			>
-				Shared
+				Compartido
 			</Badge>
 		</div>
 	{/if}

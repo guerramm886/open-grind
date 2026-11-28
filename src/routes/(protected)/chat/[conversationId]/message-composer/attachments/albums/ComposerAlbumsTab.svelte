@@ -4,6 +4,7 @@
 
 	import { getMyAlbums } from "$lib/api/messaging/albums";
 	import { albumShares } from "$lib/chat/album-shares.svelte";
+	import { replyStatus } from "$lib/grid/reply-status.svelte";
 	import AlbumTile from "$lib/components/album/AlbumTile.svelte";
 	import MediaGrid from "$lib/components/shared/MediaGrid.svelte";
 	import * as Empty from "$lib/components/ui/empty";
@@ -122,6 +123,64 @@
 		}
 	}
 
+	// "Reenviar": stop sharing and share again, so it shows up anew in the
+	// chat. Hold the album for "Dejar de compartir".
+	let busyAlbum = $state<number | null>(null);
+	let menuFor = $state<number | null>(null);
+	let pressTimer: ReturnType<typeof setTimeout> | null = null;
+	let longPressed = false;
+
+	async function resend(albumId: number) {
+		if (profileId === null || busyAlbum !== null) return;
+		const target = profileId;
+		busyAlbum = albumId;
+		pendingUnshares++;
+		try {
+			await shareActions.update({
+				albumId,
+				profileId: target,
+				shared: false,
+			});
+			await shareActions.update({ albumId, profileId: target, shared: true });
+			replyStatus.markSharedAlbum(target);
+			toast.success("Álbum reenviado");
+		} catch (err) {
+			console.error(err);
+			toast.error("No se pudo reenviar el álbum");
+		} finally {
+			pendingUnshares--;
+			busyAlbum = null;
+		}
+	}
+
+	async function stopSharing(albumId: number) {
+		menuFor = null;
+		if (profileId === null) return;
+		busyAlbum = albumId;
+		try {
+			await unshare({ albumId, profileId });
+		} finally {
+			busyAlbum = null;
+		}
+	}
+
+	function pressStart(albumId: number) {
+		longPressed = false;
+		clearPress();
+		if (!isShared(albumId) || locked) return;
+		pressTimer = setTimeout(() => {
+			longPressed = true;
+			menuFor = albumId;
+		}, 500);
+	}
+
+	function clearPress() {
+		if (pressTimer !== null) {
+			clearTimeout(pressTimer);
+			pressTimer = null;
+		}
+	}
+
 	export function submitSelection() {
 		if (albums === null || profileId === null) return;
 		const target = profileId;
@@ -170,15 +229,66 @@
 			!isIncompatible &&
 			!locked &&
 			shareActions.isResolved(album.albumId)}
-		<AlbumTile
-			{album}
-			selected={isSelected}
-			shared={isShared(album.albumId)}
-			shareLocked={!album.isShareable}
-			dimmed={isIncompatible || locked}
-			disabled={!isSelectable}
-			clickable={isSelectable && (selected.canSelectMore || isSelected)}
-			onclick={() => toggleSelected(album.albumId)}
-		/>
+		{@const albumShared = isShared(album.albumId)}
+		<div
+			class="relative"
+			role="presentation"
+			onpointerdown={() => pressStart(album.albumId)}
+			onpointerup={clearPress}
+			onpointerleave={clearPress}
+			onpointercancel={clearPress}
+			oncontextmenu={(event) => {
+				if (albumShared) event.preventDefault();
+			}}
+			onclickcapture={(event) => {
+				// A long press opens the menu; it isn't also a tap.
+				if (longPressed) {
+					longPressed = false;
+					event.preventDefault();
+					event.stopPropagation();
+				}
+			}}
+		>
+			<AlbumTile
+				{album}
+				selected={isSelected}
+				shared={albumShared}
+				shareLocked={!album.isShareable}
+				dimmed={isIncompatible || locked}
+				disabled={!isSelectable}
+				clickable={isSelectable && (selected.canSelectMore || isSelected)}
+				onclick={() => toggleSelected(album.albumId)}
+			/>
+			{#if albumShared && album.isShareable && selected.size === 0 && menuFor !== album.albumId}
+				<button
+					type="button"
+					class="absolute top-1/2 left-1/2 z-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow-lg disabled:opacity-60"
+					disabled={busyAlbum !== null || locked}
+					onclick={() => void resend(album.albumId)}
+				>
+					{busyAlbum === album.albumId ? "Reenviando…" : "Reenviar"}
+				</button>
+			{/if}
+			{#if menuFor === album.albumId}
+				<div
+					class="absolute inset-0 z-4 flex flex-col items-center justify-center gap-2 rounded-[inherit] bg-black/70 p-2"
+				>
+					<button
+						type="button"
+						class="w-full rounded-full bg-destructive px-3 py-2 text-sm font-semibold text-white"
+						onclick={() => void stopSharing(album.albumId)}
+					>
+						Dejar de compartir
+					</button>
+					<button
+						type="button"
+						class="w-full rounded-full bg-secondary px-3 py-2 text-sm"
+						onclick={() => (menuFor = null)}
+					>
+						Cancelar
+					</button>
+				</div>
+			{/if}
+		</div>
 	{/snippet}
 </MediaGrid>
