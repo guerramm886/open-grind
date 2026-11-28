@@ -22,7 +22,18 @@
 			label:
 				"Ocultar a los que les hablé, les mandé álbum y nunca me contestaron",
 		},
+		{
+			name: "onlyUnansweredNoAlbum",
+			label:
+				"Mostrar solo a los que les hablé o les mandé fotos, sin álbum, y nunca me contestaron",
+		},
 	] as const;
+
+	const needsChats = $derived(
+		gridState.hideUnanswered ||
+			gridState.hideUnansweredAlbum ||
+			gridState.onlyUnansweredNoAlbum,
+	);
 
 	const activeCount = $derived(
 		options.filter((option) => gridState[option.name]).length,
@@ -56,7 +67,7 @@
 				{option.label}
 			</DropdownMenu.CheckboxItem>
 		{/each}
-		{#if (gridState.hideUnanswered || gridState.hideUnansweredAlbum) && replyStatus.scanning}
+		{#if needsChats && replyStatus.scanning}
 			<p class="px-2 py-1.5 text-xs text-muted-foreground">
 				Revisando tus chats…
 			</p>

@@ -93,6 +93,7 @@ class GridState {
 	hideSenders = $state(readExtraFilter("hideSenders"));
 	hideUnanswered = $state(readExtraFilter("hideUnanswered"));
 	hideUnansweredAlbum = $state(readExtraFilter("hideUnansweredAlbum"));
+	onlyUnansweredNoAlbum = $state(readExtraFilter("onlyUnansweredNoAlbum"));
 	searchText = $state("");
 	descriptions = $state.raw<Record<number, string>>({});
 	searchingDescriptions = $state(false);
@@ -132,6 +133,8 @@ class GridState {
 						this.hideUnansweredAlbum &&
 						replyStatus.unanswered(profile.id, { albumOnly: true })
 					) &&
+					(!this.onlyUnansweredNoAlbum ||
+						replyStatus.unansweredNoAlbum(profile.id)) &&
 					// Lazy items stay until they resolve; popularity is unknown
 					// until then.
 					(!this.popularOnly ||
@@ -218,7 +221,11 @@ class GridState {
 	}
 
 	toggleExtraFilter(
-		name: "hideSenders" | "hideUnanswered" | "hideUnansweredAlbum",
+		name:
+			| "hideSenders"
+			| "hideUnanswered"
+			| "hideUnansweredAlbum"
+			| "onlyUnansweredNoAlbum",
 	): void {
 		this[name] = !this[name];
 		writeExtraFilter(name, this[name]);

@@ -35,7 +35,9 @@
 		const ourProfileId = data?.ourProfileId;
 		if (
 			typeof ourProfileId === "number" &&
-			(gridState.hideUnanswered || gridState.hideUnansweredAlbum)
+			(gridState.hideUnanswered ||
+				gridState.hideUnansweredAlbum ||
+				gridState.onlyUnansweredNoAlbum)
 		)
 			replyStatus.start(ourProfileId);
 	});

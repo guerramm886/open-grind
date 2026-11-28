@@ -54,6 +54,33 @@ class ReplyStatus {
 		return !albumOnly || status.sharedAlbum;
 	}
 
+	/**
+	 * Wrote to them (text and/or photos), never shared an album with them,
+	 * and they never answered: the ones to try an album with.
+	 */
+	unansweredNoAlbum(profileId: number): boolean {
+		const status = this.#byProfile[profileId];
+		return (
+			this.unanswered(profileId, { albumOnly: false }) &&
+			status?.sharedAlbum !== true
+		);
+	}
+
+	/** An album was just shared from here: they move to the album filter. */
+	markSharedAlbum(profileId: number): void {
+		const status = this.#byProfile[profileId];
+		this.#byProfile = {
+			...this.#byProfile,
+			[profileId]: {
+				at: status?.at ?? 0,
+				wrote: true,
+				replied: status?.replied ?? false,
+				sharedAlbum: true,
+			},
+		};
+		this.#persist();
+	}
+
 	/** Start keeping this up to date (once a filter that needs it is on). */
 	start(ourProfileId: number): void {
 		this.#ourProfileId = ourProfileId;

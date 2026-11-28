@@ -6,7 +6,11 @@
 		type DrawerMedia,
 		getAllDrawerMedia,
 	} from "$lib/api/messaging/drawer";
+	import { getMyAlbums, shareAlbum } from "$lib/api/messaging/albums";
 	import { sendMessage } from "$lib/api/messaging/messages";
+	import { albumDisplayName } from "$lib/components/album/album";
+	import { replyStatus } from "$lib/grid/reply-status.svelte";
+	import type { MyAlbum } from "$lib/model/messaging/albums";
 	import {
 		addFavoriteUser,
 		removeFavoriteUser,
@@ -36,8 +40,41 @@
 	let selectedMedia = $state<number[]>([]);
 	let mediaOpen = $state(false);
 	let pendingMessages = $state<
-		{ id: number; mediaId?: number; text?: string }[]
+		{ id: number; mediaId?: number; albumId?: number; text?: string }[]
 	>([]);
+	let albums = $state<MyAlbum[] | null>(null);
+	let selectedAlbums = $state<number[]>([]);
+	let albumsOpen = $state(false);
+	async function openAlbums() {
+		albumsOpen = !albumsOpen;
+		if (!albumsOpen || albums !== null) return;
+		try {
+			albums = (await getMyAlbums()).albums.filter(
+				(album) => album.isShareable,
+			);
+		} catch (error) {
+			showErrorToast({ label: "No se pudieron cargar tus álbumes", error });
+			albumsOpen = false;
+		}
+	}
+	// Everyone the grid shows right now (with its filters applied).
+	const allShownSelected = $derived(
+		gridState.profiles.length > 0 &&
+			gridState.profiles.every((profile) => selected.includes(profile.id)),
+	);
+	function toggleSelectAll() {
+		selected = allShownSelected
+			? []
+			: [
+					...new Set([
+						...selected,
+						...gridState.profiles.map((profile) => profile.id),
+					]),
+				];
+	}
+	const nothingToSend = $derived(
+		!message.trim() && !selectedMedia.length && !selectedAlbums.length,
+	);
 	async function openMedia() {
 		mediaOpen = !mediaOpen;
 		if (!mediaOpen || media !== null) return;
@@ -59,16 +96,25 @@
 		const text = message.trim();
 		if (sending) return;
 		if (!pendingMessages.length) {
-			if ((!text && !selectedMedia.length) || !selected.length) return;
+			if (nothingToSend || !selected.length) return;
 			pendingMessages = selected.flatMap((id) => [
 				...(text ? [{ id, text }] : []),
 				...selectedMedia.map((mediaId) => ({ id, mediaId })),
+				...selectedAlbums.map((albumId) => ({ id, albumId })),
 			]);
 		}
 		sending = true;
 		const failed: typeof pendingMessages = [];
 		for (const item of pendingMessages) {
 			try {
+				if (item.albumId !== undefined) {
+					await shareAlbum({
+						albumId: item.albumId,
+						profileIds: [item.id],
+					});
+					replyStatus.markSharedAlbum(item.id);
+					continue;
+				}
 				await sendMessage({
 					toUserId: item.id,
 					message:
@@ -89,6 +135,7 @@
 		if (!failed.length) {
 			message = "";
 			selectedMedia = [];
+			selectedAlbums = [];
 		}
 		sending = false;
 	}
@@ -268,6 +315,17 @@
 		</button>
 		{#if selecting}
 			<span>{selected.length} seleccionados</span>
+			<button
+				type="button"
+				class="rounded-full bg-secondary px-4 py-2"
+				disabled={sending ||
+					pendingMessages.length > 0 ||
+					gridState.profiles.length === 0}
+				onclick={toggleSelectAll}
+				>{allShownSelected
+					? "Quitar selección"
+					: `Seleccionar todos (${gridState.profiles.length})`}</button
+			>
 			<textarea
 				aria-label="Mensaje para los perfiles seleccionados"
 				placeholder="Escribí un mensaje"
@@ -318,17 +376,56 @@
 			{/if}
 			<button
 				type="button"
+				class="rounded-full bg-secondary px-4 py-2"
+				disabled={sending || pendingMessages.length > 0}
+				onclick={openAlbums}>Álbumes ({selectedAlbums.length})</button
+			>
+			{#if albumsOpen}
+				<div
+					class="flex w-full flex-wrap gap-2"
+					aria-label="Seleccionar álbumes"
+				>
+					{#if albums === null}<span>Cargando álbumes…</span
+						>{:else if albums.length === 0}<span
+							>No tenés álbumes para compartir.</span
+						>{/if}
+					{#each albums ?? [] as album (album.albumId)}
+						<button
+							type="button"
+							class={[
+								"rounded-full border-2 px-4 py-2",
+								selectedAlbums.includes(album.albumId)
+									? "border-primary bg-primary/20"
+									: "border-border bg-secondary",
+							]}
+							aria-pressed={selectedAlbums.includes(album.albumId)}
+							disabled={sending || pendingMessages.length > 0}
+							onclick={() =>
+								(selectedAlbums = selectedAlbums.includes(
+									album.albumId,
+								)
+									? selectedAlbums.filter(
+											(id) => id !== album.albumId,
+										)
+									: [...selectedAlbums, album.albumId])}
+							>{albumDisplayName(album.albumName)} · {album.content
+								.length}</button
+						>
+					{/each}
+				</div>
+			{/if}
+			<button
+				type="button"
 				class="rounded-full bg-primary px-4 py-2 text-primary-foreground"
 				disabled={sending ||
 					(!pendingMessages.length &&
-						(!selected.length ||
-							(!message.trim() && !selectedMedia.length)))}
+						(!selected.length || nothingToSend))}
 				onclick={sendSelected}
 				>{sending
 					? "Enviando…"
 					: pendingMessages.length
 						? "Reintentar pendientes"
-						: "Enviar mensaje"}</button
+						: "Enviar"}</button
 			>
 			{#if pendingMessages.length > 0}
 				<button
