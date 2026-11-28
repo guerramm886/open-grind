@@ -47,4 +47,5 @@
 	{hadRecentChat}
 	href="/profile/{id}"
 	onclick={openInPager}
+	receivedFrom={id}
 />

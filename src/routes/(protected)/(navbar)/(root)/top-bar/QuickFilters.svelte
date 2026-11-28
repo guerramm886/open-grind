@@ -7,6 +7,7 @@
 	import { defaultFilters } from "$lib/model/browse/grid/filters";
 	import AgeQuickFilter from "./AgeQuickFilter.svelte";
 	import FilterPresets from "./FilterPresets.svelte";
+	import MoreFilters from "./MoreFilters.svelte";
 	import PositionQuickFilter from "./PositionQuickFilter.svelte";
 	import { sentFilterKeysWithoutQuickFilter } from "./quick-filters";
 
@@ -92,6 +93,7 @@
 >
 	<SlidersHorizontalIcon />
 </QuickFilterButton>
+<MoreFilters />
 <QuickFilterButton active={ageEnabled} onclick={() => (openFilters.age = true)}>
 	Edad
 </QuickFilterButton>

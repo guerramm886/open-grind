@@ -11,6 +11,8 @@
 	import { guardDeletedPages } from "$lib/util/deleted-pages";
 	import { retryBrokenMediaWhenOnline } from "$lib/util/media-retry-signals";
 	import { getReceivedPeople } from "./(navbar)/received/received-people.svelte";
+	import { gridState } from "$lib/grid/grid-state.svelte";
+	import { replyStatus } from "$lib/grid/reply-status.svelte";
 
 	let {
 		children,
@@ -26,6 +28,16 @@
 		const ourProfileId = data?.ourProfileId;
 		if (typeof ourProfileId === "number")
 			getReceivedPeople(ourProfileId).startBackgroundArchive();
+	});
+
+	// "Nunca me contestaron": read the chats only once that filter is on.
+	$effect(() => {
+		const ourProfileId = data?.ourProfileId;
+		if (
+			typeof ourProfileId === "number" &&
+			(gridState.hideUnanswered || gridState.hideUnansweredAlbum)
+		)
+			replyStatus.start(ourProfileId);
 	});
 
 	$effect(() => startOnlineHeartbeat());

@@ -42,8 +42,39 @@ import {
 import { buildCascadeQuery } from "./grid-query";
 import { GridSearchFiltersState } from "./grid-search-filters-state.svelte";
 import { swipeDecisions } from "./swipe-decisions.svelte";
+import { replyStatus } from "./reply-status.svelte";
+import { receivedArchive } from "$lib/received/archive.svelte";
 
 const PUSH_DEEPLINK_WAIT_MS = 5000;
+const EXTRA_FILTERS_KEY = "grid-extra-filters-v1";
+
+function readExtraFilters(): Record<string, boolean> {
+	try {
+		const parsed: unknown = JSON.parse(
+			localStorage.getItem(EXTRA_FILTERS_KEY) ?? "{}",
+		);
+		return typeof parsed === "object" && parsed !== null
+			? (parsed as Record<string, boolean>)
+			: {};
+	} catch {
+		return {};
+	}
+}
+
+function readExtraFilter(name: string): boolean {
+	return readExtraFilters()[name] === true;
+}
+
+function writeExtraFilter(name: string, on: boolean): void {
+	try {
+		localStorage.setItem(
+			EXTRA_FILTERS_KEY,
+			JSON.stringify({ ...readExtraFilters(), [name]: on }),
+		);
+	} catch {
+		/* kept for this session */
+	}
+}
 
 function searchKey(value: string): string {
 	return value
@@ -58,6 +89,10 @@ class GridState {
 	hiddenDistanceOnly = $state(false);
 	popularOnly = $state(false);
 	crossedOnly = $state(false);
+	/** "Más filtros" (each device keeps its own choice). */
+	hideSenders = $state(readExtraFilter("hideSenders"));
+	hideUnanswered = $state(readExtraFilter("hideUnanswered"));
+	hideUnansweredAlbum = $state(readExtraFilter("hideUnansweredAlbum"));
 	searchText = $state("");
 	descriptions = $state.raw<Record<number, string>>({});
 	searchingDescriptions = $state(false);
@@ -85,6 +120,18 @@ class GridState {
 			profiles: deduped.filter(
 				(profile) =>
 					!swipeDecisions.isNope(profile.id) &&
+					!(
+						this.hideSenders &&
+						(receivedArchive.sentByProfile(profile.id)?.count ?? 0) > 0
+					) &&
+					!(
+						this.hideUnanswered &&
+						replyStatus.unanswered(profile.id, { albumOnly: false })
+					) &&
+					!(
+						this.hideUnansweredAlbum &&
+						replyStatus.unanswered(profile.id, { albumOnly: true })
+					) &&
 					// Lazy items stay until they resolve; popularity is unknown
 					// until then.
 					(!this.popularOnly ||
@@ -167,6 +214,14 @@ class GridState {
 
 	toggleCrossedOnly(): void {
 		this.crossedOnly = !this.crossedOnly;
+		this.#resetScrollToTop();
+	}
+
+	toggleExtraFilter(
+		name: "hideSenders" | "hideUnanswered" | "hideUnansweredAlbum",
+	): void {
+		this[name] = !this[name];
+		writeExtraFilter(name, this[name]);
 		this.#resetScrollToTop();
 	}
 

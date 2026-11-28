@@ -19,6 +19,7 @@
 	import ProfileDecisionBar from "../ProfileDecisionBar.svelte";
 	import HiddenProfile from "../HiddenProfile.svelte";
 	import ImageCarousel from "../ImageCarousel.svelte";
+	import ReceivedCountStrip from "$lib/components/profile/ReceivedCountStrip.svelte";
 	import type { ProfileState } from "../profile-state.svelte";
 	import ProfileBody from "../ProfileBody.svelte";
 	import ProfilePreview from "../ProfilePreview.svelte";
@@ -114,6 +115,14 @@
 				data-refresh-content
 				class="relative mx-auto min-h-overscrollable w-full max-w-200"
 			>
+				{#if profile && !ourProfile}
+					<!-- What this person sent you, right above their photos. -->
+					<ReceivedCountStrip
+						profileId={profile.profileId}
+						variant="bar"
+						class="ps-16"
+					/>
+				{/if}
 				{#if profile || medias.length > 0}
 					<ImageCarousel {medias} />
 				{:else}

@@ -431,10 +431,16 @@ pub async fn settings(
 
 /// `YYYY-MM-DD_HHMMSS` in UTC, without a date crate.
 fn chrono_stamp() -> String {
-	let secs = std::time::SystemTime::now()
+	let ms = std::time::SystemTime::now()
 		.duration_since(std::time::UNIX_EPOCH)
-		.map(|d| d.as_secs() as i64)
+		.map(|d| d.as_millis() as u64)
 		.unwrap_or(0);
+	stamp_at(ms)
+}
+
+/// `YYYY-MM-DD_HHMMSS` (UTC) for a time in milliseconds.
+pub fn stamp_at(ms: u64) -> String {
+	let secs = (ms / 1000) as i64;
 	let days = secs.div_euclid(86_400);
 	let rem = secs.rem_euclid(86_400);
 	// Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).

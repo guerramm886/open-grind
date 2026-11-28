@@ -1,0 +1,173 @@
+// Who you wrote to and never answered you, for the grid's filters
+// "les hablé y nunca me contestaron" (and the same, but only when you also
+// shared an album). Read from your own chats, so every device sees the same.
+//
+// - A reply is anything from them: a message, photo, video, audio, album…
+//   or a tap.
+// - Someone who answered at least once is never hidden, even if they stopped.
+// - When in doubt (a long chat not read to the start), they are shown.
+
+import { getReceivedTaps } from "$lib/api/interest/taps";
+import { getConversations } from "$lib/api/messaging/conversations";
+import { getConversationMessages } from "$lib/api/messaging/messages";
+
+const STORAGE_KEY = "reply-status-v1";
+const ALBUM_TYPES = new Set(["Album", "ExpiringAlbum", "ExpiringAlbumV2"]);
+const MAX_PAGES = 40;
+const EVERY_MS = 30 * 60 * 1000;
+const PAUSE_MS = 400;
+
+type Status = {
+	/** Last chat activity when this was worked out. */
+	at: number;
+	wrote: boolean;
+	replied: boolean;
+	sharedAlbum: boolean;
+};
+
+function load(): Record<number, Status> {
+	try {
+		const raw = localStorage.getItem(STORAGE_KEY);
+		const parsed: unknown = raw ? JSON.parse(raw) : {};
+		return typeof parsed === "object" && parsed !== null
+			? (parsed as Record<number, Status>)
+			: {};
+	} catch {
+		return {};
+	}
+}
+
+class ReplyStatus {
+	#byProfile = $state.raw<Record<number, Status>>(
+		typeof localStorage === "undefined" ? {} : load(),
+	);
+	#tappedMe = $state.raw<Set<number>>(new Set());
+	scanning = $state(false);
+	#ourProfileId: number | null = null;
+	#started = false;
+
+	/** Wrote to them, they never answered (no message, no tap). */
+	unanswered(profileId: number, { albumOnly }: { albumOnly: boolean }): boolean {
+		const status = this.#byProfile[profileId];
+		if (!status || !status.wrote || status.replied) return false;
+		if (this.#tappedMe.has(profileId)) return false;
+		return !albumOnly || status.sharedAlbum;
+	}
+
+	/** Start keeping this up to date (once a filter that needs it is on). */
+	start(ourProfileId: number): void {
+		this.#ourProfileId = ourProfileId;
+		if (this.#started) return;
+		this.#started = true;
+		void this.scan();
+		setInterval(() => void this.scan(), EVERY_MS);
+	}
+
+	#persist(): void {
+		try {
+			localStorage.setItem(STORAGE_KEY, JSON.stringify(this.#byProfile));
+		} catch {
+			/* worked out again next time */
+		}
+	}
+
+	async scan(): Promise<void> {
+		const us = this.#ourProfileId;
+		if (us === null || this.scanning) return;
+		this.scanning = true;
+		try {
+			try {
+				const taps = await getReceivedTaps();
+				this.#tappedMe = new Set(
+					taps.profiles.map((profile) => profile.profileId),
+				);
+			} catch {
+				/* keep the last list */
+			}
+			const next = { ...this.#byProfile };
+			let changed = false;
+			for (let page = 1; page <= MAX_PAGES; page += 1) {
+				const inbox = await getConversations({ page });
+				let anyNew = false;
+				for (const entry of inbox.entries) {
+					const data = entry.data;
+					const other = data.participants[0];
+					if (!other) continue;
+					const known = next[other.profileId];
+					if (known && known.at >= data.lastActivityTimestamp) continue;
+					anyNew = true;
+					// Unread messages are theirs: they answered.
+					if (data.unreadCount > 0) {
+						next[other.profileId] = {
+							at: data.lastActivityTimestamp,
+							wrote: known?.wrote ?? false,
+							replied: true,
+							sharedAlbum: known?.sharedAlbum ?? false,
+						};
+						changed = true;
+						continue;
+					}
+					// Once they answered, that never changes.
+					if (known?.replied) {
+						next[other.profileId] = { ...known, at: data.lastActivityTimestamp };
+						changed = true;
+						continue;
+					}
+					try {
+						let wrote = false;
+						let replied = false;
+						let sharedAlbum = false;
+						let complete = false;
+						let pageKey: string | undefined;
+						// Read back until they answered or the chat starts (a
+						// few pages at most; if unsure, they count as answered).
+						for (let turn = 0; turn < 6 && !replied; turn += 1) {
+							const messages = await getConversationMessages({
+								conversationId: data.conversationId,
+								pageKey,
+							});
+							for (const message of messages.messages) {
+								if (message.senderId === us) {
+									wrote = true;
+									if (ALBUM_TYPES.has(message.type)) sharedAlbum = true;
+								} else if (!message.unsent) {
+									replied = true;
+								}
+							}
+							const last = messages.messages.at(-1)?.messageId;
+							if (last === undefined || last === pageKey) {
+								complete = true;
+								break;
+							}
+							pageKey = last;
+							await new Promise((resolve) => setTimeout(resolve, PAUSE_MS));
+						}
+						next[other.profileId] = {
+							at: data.lastActivityTimestamp,
+							wrote,
+							replied: replied || !complete,
+							sharedAlbum,
+						};
+						changed = true;
+					} catch {
+						/* try again next round */
+					}
+					await new Promise((resolve) => setTimeout(resolve, PAUSE_MS));
+				}
+				if (changed) {
+					this.#byProfile = { ...next };
+					this.#persist();
+				}
+				// Newest first: a page with nothing new means the rest is known.
+				if (inbox.nextPage === null || (!anyNew && Object.keys(next).length > 0))
+					break;
+			}
+		} catch (error) {
+			console.error("[reply-status] scan failed", error);
+		} finally {
+			this.scanning = false;
+		}
+	}
+}
+
+export const replyStatus = new ReplyStatus();

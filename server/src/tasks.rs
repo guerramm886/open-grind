@@ -12,6 +12,8 @@ pub fn spawn_all(app: App, stored: Option<grindr::Credentials>) {
 	tokio::spawn(keep_signing_key_saved(app.clone()));
 	tokio::spawn(forward_live_events(app.clone()));
 	tokio::spawn(forward_connection_state(app.clone()));
+	// Keep what people send, 24 hours a day (see autosave.rs).
+	tokio::spawn(crate::autosave::run(app.clone()));
 	tokio::spawn(follow_auth_events(app));
 }
 
@@ -67,6 +69,10 @@ async fn forward_live_events(app: App) {
 	loop {
 		match rx.recv().await {
 			Ok(event) => {
+				// A new chat message may carry an album or a photo.
+				if event.event_type.starts_with("chat.") {
+					crate::autosave::nudge();
+				}
 				let safe_type = event.event_type.replace('.', "_");
 				app.emit(&format!("grindr:{safe_type}"), &event.payload);
 			}

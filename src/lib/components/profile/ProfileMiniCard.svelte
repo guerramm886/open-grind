@@ -11,6 +11,9 @@
 	import Frost from "$lib/components/shared/Frost.svelte";
 	import { Badge } from "$lib/components/ui/badge";
 	import { profileMediaUrl } from "$lib/util/media";
+	import { goto } from "$app/navigation";
+	import ImageIcon from "phosphor-svelte/lib/ImageIcon";
+	import { receivedArchive } from "$lib/received/archive.svelte";
 
 	let {
 		mediaHash = null,
@@ -28,7 +31,10 @@
 		onclick,
 		class: className,
 		overlay,
+		receivedFrom = null,
 	}: {
+		/** Show the sky-blue "N fotos" strip for what this person sent. */
+		receivedFrom?: number | null;
 		mediaHash?: string | null;
 		/** Fallback image (e.g. a received photo) shown when there's no profile pic. */
 		imageSrc?: string | null;
@@ -46,6 +52,17 @@
 		class?: import("svelte/elements").ClassValue;
 		overlay?: Snippet<[string | null]>;
 	} = $props();
+
+	const sent = $derived(
+		receivedFrom === null ? null : receivedArchive.sentByProfile(receivedFrom),
+	);
+
+	function openReceived(event: MouseEvent | KeyboardEvent) {
+		if (!sent) return;
+		event.preventDefault();
+		event.stopPropagation();
+		void goto(`/received/${sent.conversationId}`);
+	}
 
 	let loadedMediaHash = $state<string | null>(null);
 	const photo = $derived(
@@ -120,8 +137,28 @@
 			{/if}
 		</div>
 	{/if}
+	{#if sent && sent.count > 0}
+		<span
+			role="link"
+			tabindex="0"
+			aria-label="Ver las {sent.count} fotos y videos que te mandó"
+			class="absolute inset-x-0 bottom-0 z-2 flex h-5 items-center gap-1 bg-sky-500/90 px-1.5 text-2xs font-semibold text-white"
+			onclick={openReceived}
+			onkeydown={(event) => {
+				if (event.key === "Enter" || event.key === " ") openReceived(event);
+			}}
+		>
+			<ImageIcon weight="bold" class="size-3 shrink-0" />
+			<span class="truncate">
+				{sent.count}
+				{sent.count === 1 ? "foto" : "fotos"}
+			</span>
+		</span>
+	{/if}
 	{#if !anonymous}
-		<div class="z-1 flex w-full items-center gap-0.5 p-0.5">
+		<div
+			class={["z-1 flex w-full items-center gap-0.5 p-0.5", sent && sent.count > 0 && "mb-5"]}
+		>
 			<Badge
 				variant="outline"
 				class="relative max-w-full min-w-0 shrink gap-0 overflow-visible media-pill"

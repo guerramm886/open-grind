@@ -666,6 +666,49 @@ class ReceivedArchive {
 		return this.entriesFor(conversationId).length;
 	}
 
+	#sentCache: {
+		from: Record<string, ArchivedEntry>;
+		byConversation: Map<string, number>;
+		byProfile: Map<number, { count: number; conversationId: string }>;
+	} | null = null;
+
+	/** Counts of what each person sent (their profile photos left out),
+	 *  rebuilt only when the list changes. */
+	#sent() {
+		const entries = this.#entries;
+		if (this.#sentCache?.from === entries) return this.#sentCache;
+		const byConversation = new Map<string, number>();
+		const byProfile = new Map<number, { count: number; conversationId: string }>();
+		for (const entry of Object.values(entries)) {
+			if (entry.id.startsWith("profile:")) continue;
+			byConversation.set(
+				entry.conversationId,
+				(byConversation.get(entry.conversationId) ?? 0) + 1,
+			);
+			if (entry.profileId !== null) {
+				const known = byProfile.get(entry.profileId);
+				byProfile.set(entry.profileId, {
+					count: (known?.count ?? 0) + 1,
+					conversationId: known?.conversationId ?? entry.conversationId,
+				});
+			}
+		}
+		this.#sentCache = { from: entries, byConversation, byProfile };
+		return this.#sentCache;
+	}
+
+	/** Photos and videos this chat's person sent (saved here). */
+	sentCount(conversationId: string): number {
+		return this.#sent().byConversation.get(conversationId) ?? 0;
+	}
+
+	/** Photos and videos this person sent, and the chat they came in. */
+	sentByProfile(
+		profileId: number,
+	): { count: number; conversationId: string } | null {
+		return this.#sent().byProfile.get(profileId) ?? null;
+	}
+
 	/** Every archived item, newest first. */
 	get all(): ArchivedEntry[] {
 		return Object.values(this.#entries).sort(

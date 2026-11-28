@@ -11,6 +11,7 @@
 //! - `OG_MEDIA_DIR` where saved photos are copied as normal files (default `/media`)
 
 mod archive;
+mod autosave;
 mod commands;
 mod error;
 mod gate;

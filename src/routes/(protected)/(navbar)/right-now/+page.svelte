@@ -19,6 +19,8 @@
 	import { getProfile } from "$lib/api/users/profiles";
 	import DistanceFormatted from "$lib/components/profile/DistanceFormatted.svelte";
 	import UserAvatar from "$lib/components/profile/UserAvatar.svelte";
+	import ReceivedCountStrip from "$lib/components/profile/ReceivedCountStrip.svelte";
+	import { receivedArchive } from "$lib/received/archive.svelte";
 	import ProgressiveBlur from "$lib/components/shared/ProgressiveBlur.svelte";
 	import { Button } from "$lib/components/ui/button";
 	import { Skeleton } from "$lib/components/ui/skeleton";
@@ -465,8 +467,14 @@
 								</div>
 							{/if}
 
+							<ReceivedCountStrip profileId={post.profileId} />
 							<div
-								class="pointer-events-none absolute right-1.5 bottom-1.5 left-1.5 z-1 flex flex-col gap-0.5"
+								class={[
+									"pointer-events-none absolute right-1.5 left-1.5 z-1 flex flex-col gap-0.5",
+									(receivedArchive.sentByProfile(post.profileId)?.count ?? 0) > 0
+										? "bottom-6.5"
+										: "bottom-1.5",
+								]}
 							>
 								{#if post.text}
 									<p
