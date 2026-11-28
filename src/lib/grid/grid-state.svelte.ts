@@ -48,6 +48,19 @@ import { receivedArchive } from "$lib/received/archive.svelte";
 const PUSH_DEEPLINK_WAIT_MS = 5000;
 const EXTRA_FILTERS_KEY = "grid-extra-filters-v1";
 
+export const EXTRA_FILTERS = [
+	"hideSenders",
+	"hideUnanswered",
+	"hideUnansweredAlbum",
+	"onlyUnansweredNoAlbum",
+	"onlyPhotosAlbum",
+] as const;
+export type ExtraFilter = (typeof EXTRA_FILTERS)[number];
+const SHOW_ONLY_FILTERS: readonly ExtraFilter[] = [
+	"onlyUnansweredNoAlbum",
+	"onlyPhotosAlbum",
+];
+
 function readExtraFilters(): Record<string, boolean> {
 	try {
 		const parsed: unknown = JSON.parse(
@@ -94,6 +107,25 @@ class GridState {
 	hideUnanswered = $state(readExtraFilter("hideUnanswered"));
 	hideUnansweredAlbum = $state(readExtraFilter("hideUnansweredAlbum"));
 	onlyUnansweredNoAlbum = $state(readExtraFilter("onlyUnansweredNoAlbum"));
+	onlyPhotosAlbum = $state(readExtraFilter("onlyPhotosAlbum"));
+
+	/** Talked, they sent photos, and we shared an album with them (ever). */
+	photosAndAlbum(profileId: number): boolean {
+		return (
+			replyStatus.hasSharedAlbum(profileId) &&
+			(receivedArchive.sentByProfile(profileId)?.count ?? 0) > 0
+		);
+	}
+
+	/** People a "Mostrar solo…" switch shows, even when not nearby. */
+	showOnlyIds(): number[] {
+		if (this.onlyUnansweredNoAlbum) return replyStatus.unansweredNoAlbumIds();
+		if (this.onlyPhotosAlbum)
+			return replyStatus
+				.sharedAlbumIds()
+				.filter((id) => this.photosAndAlbum(id));
+		return [];
+	}
 	searchText = $state("");
 	descriptions = $state.raw<Record<number, string>>({});
 	searchingDescriptions = $state(false);
@@ -135,6 +167,7 @@ class GridState {
 					) &&
 					(!this.onlyUnansweredNoAlbum ||
 						replyStatus.unansweredNoAlbum(profile.id)) &&
+					(!this.onlyPhotosAlbum || this.photosAndAlbum(profile.id)) &&
 					// Lazy items stay until they resolve; popularity is unknown
 					// until then.
 					(!this.popularOnly ||
@@ -220,15 +253,25 @@ class GridState {
 		this.#resetScrollToTop();
 	}
 
-	toggleExtraFilter(
-		name:
-			| "hideSenders"
-			| "hideUnanswered"
-			| "hideUnansweredAlbum"
-			| "onlyUnansweredNoAlbum",
-	): void {
-		this[name] = !this[name];
-		writeExtraFilter(name, this[name]);
+	/**
+	 * "Ocultar…" switches combine with each other; a "Mostrar solo…" one
+	 * stands alone: turning it on turns everything else off, and turning on
+	 * any "Ocultar…" turns the "Mostrar solo…" ones off.
+	 */
+	toggleExtraFilter(name: ExtraFilter): void {
+		const on = !this[name];
+		if (on) {
+			const off: readonly ExtraFilter[] = SHOW_ONLY_FILTERS.includes(name)
+				? EXTRA_FILTERS.filter((other) => other !== name)
+				: SHOW_ONLY_FILTERS;
+			for (const other of off) {
+				if (!this[other]) continue;
+				this[other] = false;
+				writeExtraFilter(other, false);
+			}
+		}
+		this[name] = on;
+		writeExtraFilter(name, on);
 		this.#resetScrollToTop();
 	}
 
@@ -447,12 +490,23 @@ class GridState {
 	 * Put these people in the grid even if they aren't nearby (for "mostrar
 	 * solo a los que les hablé…"); they load like any other tile.
 	 */
+	#included = new Set<number>();
+
+	/** Take back out the people `includeProfiles` added from afar. */
+	dropIncluded(): void {
+		if (this.#included.size === 0) return;
+		const added = this.#included;
+		this.#included = new Set();
+		this.items = this.items.filter((item) => !added.has(item.id));
+	}
+
 	includeProfiles(ids: readonly number[]): void {
 		const have = new Set(this.items.map((item) => item.id));
 		const missing = ids.filter(
 			(id) => !have.has(id) && !swipeDecisions.isNope(id),
 		);
 		if (missing.length === 0) return;
+		for (const id of missing) this.#included.add(id);
 		this.items = [
 			...this.items,
 			...missing.map(

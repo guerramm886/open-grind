@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from "svelte";
+	import { onMount, untrack } from "svelte";
 
 	import { showErrorToast } from "$lib/api/error-toast";
 	import {
@@ -285,8 +285,14 @@
 	// "Mostrar solo a los que les hablé… sin álbum": bring them in from the
 	// chats, even when they aren't among the nearby profiles.
 	$effect(() => {
-		if (!gridState.onlyUnansweredNoAlbum || gridState.loading) return;
-		gridState.includeProfiles(replyStatus.unansweredNoAlbumIds());
+		if (gridState.loading) return;
+		const showOnly =
+			gridState.onlyUnansweredNoAlbum || gridState.onlyPhotosAlbum;
+		if (!showOnly) {
+			untrack(() => gridState.dropIncluded());
+			return;
+		}
+		gridState.includeProfiles(gridState.showOnlyIds());
 	});
 
 	$effect(() => {
@@ -447,7 +453,7 @@
 			{/if}
 		{/if}
 		{#if sendStatus}<p role="status">{sendStatus}</p>{/if}
-		{#if gridState.onlyUnansweredNoAlbum && replyStatus.scanning}
+		{#if (gridState.onlyUnansweredNoAlbum || gridState.onlyPhotosAlbum) && replyStatus.scanning}
 			<p role="status" class="w-full text-sm text-muted-foreground">
 				Revisando tus chats… las personas van apareciendo a medida que
 				las encuentra.

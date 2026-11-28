@@ -43,12 +43,32 @@ function load(): Record<number, Status> {
 	}
 }
 
+const ALBUM_EVER_KEY = "album-shared-ever-v1";
+
+function loadAlbumEver(): Set<number> {
+	try {
+		const parsed: unknown = JSON.parse(
+			localStorage.getItem(ALBUM_EVER_KEY) ?? "[]",
+		);
+		return new Set(
+			Array.isArray(parsed)
+				? parsed.filter((id): id is number => typeof id === "number")
+				: [],
+		);
+	} catch {
+		return new Set();
+	}
+}
+
 class ReplyStatus {
 	#byProfile = $state.raw<Record<number, Status>>(
 		typeof localStorage === "undefined" ? {} : load(),
 	);
 	#tappedMe = $state.raw<Set<number>>(new Set());
-	#albumSharedWith = $state.raw<Set<number>>(new Set());
+	/** Everyone we ever shared an album with (kept even after unsharing). */
+	#albumSharedWith = $state.raw<Set<number>>(
+		typeof localStorage === "undefined" ? new Set() : loadAlbumEver(),
+	);
 	scanning = $state(false);
 	#ourProfileId: number | null = null;
 	#started = false;
@@ -71,7 +91,32 @@ class ReplyStatus {
 		);
 	}
 
-	/** Everyone our albums are shared with right now, straight from Grindr. */
+	/** Shared an album with them at some point (now or before). */
+	hasSharedAlbum(profileId: number): boolean {
+		return this.#hasAlbum(profileId);
+	}
+
+	/** Everyone we ever shared an album with. */
+	sharedAlbumIds(): number[] {
+		const ids = new Set(this.#albumSharedWith);
+		for (const [id, status] of Object.entries(this.#byProfile))
+			if (status.sharedAlbum) ids.add(Number(id));
+		return [...ids];
+	}
+
+	#addAlbumShares(ids: Iterable<number>): void {
+		const next = new Set(this.#albumSharedWith);
+		for (const id of ids) next.add(id);
+		if (next.size === this.#albumSharedWith.size) return;
+		this.#albumSharedWith = next;
+		try {
+			localStorage.setItem(ALBUM_EVER_KEY, JSON.stringify([...next]));
+		} catch {
+			/* kept for this session */
+		}
+	}
+
+	/** Who our albums are shared with right now, straight from Grindr. */
 	async #loadAlbumShares(): Promise<void> {
 		try {
 			const { albums } = await getMyAlbums();
@@ -84,7 +129,7 @@ class ReplyStatus {
 					/* this album next round */
 				}
 			}
-			this.#albumSharedWith = ids;
+			this.#addAlbumShares(ids);
 		} catch {
 			/* keep the last list */
 		}
@@ -123,6 +168,7 @@ class ReplyStatus {
 			},
 		};
 		this.#persist();
+		this.#addAlbumShares([profileId]);
 	}
 
 	/** Start keeping this up to date (once a filter that needs it is on). */

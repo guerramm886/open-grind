@@ -37,7 +37,8 @@
 			typeof ourProfileId === "number" &&
 			(gridState.hideUnanswered ||
 				gridState.hideUnansweredAlbum ||
-				gridState.onlyUnansweredNoAlbum)
+				gridState.onlyUnansweredNoAlbum ||
+				gridState.onlyPhotosAlbum)
 		)
 			replyStatus.start(ourProfileId);
 	});
