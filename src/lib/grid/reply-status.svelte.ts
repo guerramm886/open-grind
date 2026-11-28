@@ -8,11 +8,17 @@
 // - When in doubt (a long chat not read to the start), they are shown.
 
 import { getReceivedTaps } from "$lib/api/interest/taps";
+import { getAlbumShares, getMyAlbums } from "$lib/api/messaging/albums";
 import { getConversations } from "$lib/api/messaging/conversations";
 import { getConversationMessages } from "$lib/api/messaging/messages";
 
 const STORAGE_KEY = "reply-status-v1";
-const ALBUM_TYPES = new Set(["Album", "ExpiringAlbum", "ExpiringAlbumV2"]);
+const ALBUM_TYPES = new Set([
+	"Album",
+	"ExpiringAlbum",
+	"ExpiringAlbumV2",
+	"AlbumShare",
+]);
 const MAX_PAGES = 40;
 const EVERY_MS = 30 * 60 * 1000;
 const PAUSE_MS = 400;
@@ -42,6 +48,7 @@ class ReplyStatus {
 		typeof localStorage === "undefined" ? {} : load(),
 	);
 	#tappedMe = $state.raw<Set<number>>(new Set());
+	#albumSharedWith = $state.raw<Set<number>>(new Set());
 	scanning = $state(false);
 	#ourProfileId: number | null = null;
 	#started = false;
@@ -49,9 +56,38 @@ class ReplyStatus {
 	/** Wrote to them, they never answered (no message, no tap). */
 	unanswered(profileId: number, { albumOnly }: { albumOnly: boolean }): boolean {
 		const status = this.#byProfile[profileId];
-		if (!status || !status.wrote || status.replied) return false;
+		// Sharing an album counts as writing to them.
+		const wrote = status?.wrote === true || this.#albumSharedWith.has(profileId);
+		if (!status || !wrote || status.replied) return false;
 		if (this.#tappedMe.has(profileId)) return false;
-		return !albumOnly || status.sharedAlbum;
+		return !albumOnly || this.#hasAlbum(profileId);
+	}
+
+	/** Shared one of our albums with them (live list, or seen in the chat). */
+	#hasAlbum(profileId: number): boolean {
+		return (
+			this.#albumSharedWith.has(profileId) ||
+			this.#byProfile[profileId]?.sharedAlbum === true
+		);
+	}
+
+	/** Everyone our albums are shared with right now, straight from Grindr. */
+	async #loadAlbumShares(): Promise<void> {
+		try {
+			const { albums } = await getMyAlbums();
+			const ids = new Set<number>();
+			for (const album of albums) {
+				try {
+					const shares = await getAlbumShares(album.albumId);
+					for (const id of shares.profileIds) ids.add(id);
+				} catch {
+					/* this album next round */
+				}
+			}
+			this.#albumSharedWith = ids;
+		} catch {
+			/* keep the last list */
+		}
 	}
 
 	/**
@@ -61,8 +97,9 @@ class ReplyStatus {
 	unansweredNoAlbum(profileId: number): boolean {
 		const status = this.#byProfile[profileId];
 		return (
+			status !== undefined &&
 			this.unanswered(profileId, { albumOnly: false }) &&
-			status?.sharedAlbum !== true
+			!this.#hasAlbum(profileId)
 		);
 	}
 
@@ -118,6 +155,7 @@ class ReplyStatus {
 			} catch {
 				/* keep the last list */
 			}
+			await this.#loadAlbumShares();
 			const next = { ...this.#byProfile };
 			let changed = false;
 			for (let page = 1; page <= MAX_PAGES; page += 1) {
