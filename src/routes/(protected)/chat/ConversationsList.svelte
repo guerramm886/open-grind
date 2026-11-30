@@ -1,5 +1,13 @@
 <script lang="ts">
 	import { onDestroy, tick } from "svelte";
+	import { toast } from "svelte-sonner";
+
+	import {
+		addFavoriteUser,
+		removeFavoriteUser,
+	} from "$lib/api/users/favorites";
+	import { mergeProfileEditIntoCaches } from "$lib/api/users/profiles";
+	import { receivedArchive } from "$lib/received/archive.svelte";
 
 	import { getConversations } from "$lib/chat/conversations-context.svelte";
 	import ApiErrorDisplay from "$lib/components/feedback/ApiErrorDisplay.svelte";
@@ -201,6 +209,167 @@
 		void conversations.setMuted({ conversationIds, muted });
 	}
 
+	// Star, cross and undo for everyone selected. The selection stays open
+	// afterwards so "deshacer" can reverse it on the same people.
+	type Batch =
+		| { kind: "star" | "unstar" | "uncross"; ids: number[] }
+		| { kind: "cross"; ids: number[]; unstarred: number[] };
+
+	const selectedPeople = $derived(
+		selectedEntries.flatMap((entry) => {
+			const profileId = entry.data.participants[0]?.profileId;
+			return profileId === undefined
+				? []
+				: [
+						{
+							profileId,
+							conversationId: entry.data.conversationId,
+							favorite: entry.data.favorite,
+						},
+					];
+		}),
+	);
+	const allStarred = $derived(
+		selectedPeople.length > 0 && selectedPeople.every((person) => person.favorite),
+	);
+	const allCrossed = $derived(
+		selectedPeople.length > 0 &&
+			selectedPeople.every((person) => swipeDecisions.isNope(person.profileId)),
+	);
+	let lastBatch = $state<Batch | null>(null);
+	let batchBusy = $state(false);
+	let crossConfirm = $state<{ people: number; saved: number } | null>(null);
+
+	$effect(() => {
+		if (!selecting) lastBatch = null;
+	});
+
+	function people(count: number): string {
+		return count === 1 ? "1 persona" : `${count} personas`;
+	}
+
+	/** Set or clear the star one by one; returns who actually changed. */
+	async function setStars(ids: number[], value: boolean): Promise<number[]> {
+		const done: number[] = [];
+		for (const profileId of ids) {
+			try {
+				if (value) await addFavoriteUser({ profileId });
+				else await removeFavoriteUser({ profileId });
+				mergeProfileEditIntoCaches({
+					cacheProfileId: profileId,
+					patch: { isFavorite: value },
+				});
+				done.push(profileId);
+			} catch (error) {
+				console.error(error);
+			}
+		}
+		if (done.length < ids.length)
+			toast.error(
+				`No se pudo cambiar la estrella de ${people(ids.length - done.length)}`,
+			);
+		return done;
+	}
+
+	async function starSelected() {
+		if (batchBusy) return;
+		batchBusy = true;
+		try {
+			const value = !allStarred;
+			const targets = selectedPeople
+				.filter((person) => person.favorite !== value)
+				.map((person) => person.profileId);
+			const done = await setStars(targets, value);
+			if (done.length === 0) return;
+			lastBatch = { kind: value ? "star" : "unstar", ids: done };
+			toast(
+				value
+					? `Estrella a ${people(done.length)}`
+					: `Sin estrella: ${people(done.length)}`,
+			);
+		} finally {
+			batchBusy = false;
+		}
+	}
+
+	function crossSelected() {
+		if (batchBusy) return;
+		if (allCrossed) {
+			const ids = selectedPeople.map((person) => person.profileId);
+			for (const id of ids) swipeDecisions.uncross(id);
+			lastBatch = { kind: "uncross", ids };
+			toast(`Le sacaste la cruz a ${people(ids.length)}`);
+			return;
+		}
+		const targets = selectedPeople.filter(
+			(person) => !swipeDecisions.isNope(person.profileId),
+		);
+		// Crossing deletes their saved photos for good, so ask first.
+		const saved = targets.reduce(
+			(sum, person) => sum + receivedArchive.archivedCount(person.conversationId),
+			0,
+		);
+		if (saved > 0) crossConfirm = { people: targets.length, saved };
+		else void crossNow();
+	}
+
+	async function crossNow() {
+		crossConfirm = null;
+		if (batchBusy) return;
+		batchBusy = true;
+		try {
+			const targets = selectedPeople.filter(
+				(person) => !swipeDecisions.isNope(person.profileId),
+			);
+			// A crossed person can't keep the star, like inside a chat.
+			const starred = targets
+				.filter((person) => person.favorite)
+				.map((person) => person.profileId);
+			const unstarred = await setStars(starred, false);
+			const crossed: number[] = [];
+			for (const person of targets) {
+				if (person.favorite && !unstarred.includes(person.profileId))
+					continue;
+				void receivedArchive.forget(person.conversationId);
+				swipeDecisions.cross(person.profileId);
+				crossed.push(person.profileId);
+			}
+			if (crossed.length === 0) return;
+			lastBatch = { kind: "cross", ids: crossed, unstarred };
+			toast(`Cruzaste a ${people(crossed.length)}`);
+		} finally {
+			batchBusy = false;
+		}
+	}
+
+	async function undoBatch() {
+		const batch = lastBatch;
+		if (batch === null || batchBusy) return;
+		batchBusy = true;
+		try {
+			switch (batch.kind) {
+				case "star":
+					await setStars(batch.ids, false);
+					break;
+				case "unstar":
+					await setStars(batch.ids, true);
+					break;
+				case "uncross":
+					// Back under the cross; their saved photos are left alone.
+					for (const id of batch.ids) swipeDecisions.cross(id);
+					break;
+				case "cross":
+					for (const id of batch.ids) swipeDecisions.uncross(id);
+					await setStars(batch.unstarred, true);
+					break;
+			}
+			lastBatch = null;
+			toast(`Deshecho en ${people(batch.ids.length)}`);
+		} finally {
+			batchBusy = false;
+		}
+	}
+
 	function requestDelete(conversationIds: string[]) {
 		deleteIds = conversationIds;
 		deleteDialogOpen = true;
@@ -226,11 +395,49 @@
 		count={selection.size}
 		{allPinned}
 		{allMuted}
+		{allStarred}
+		{allCrossed}
+		canUndo={lastBatch !== null}
+		busy={batchBusy}
 		onPin={pinSelected}
 		onMute={muteSelected}
 		onDelete={() => requestDelete(selection.values())}
+		onStar={() => void starSelected()}
+		onCross={crossSelected}
+		onUndo={() => void undoBatch()}
 		onClose={exitSelection}
 	/>
+{/if}
+{#if crossConfirm}
+	<div
+		class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+		role="dialog"
+		aria-modal="true"
+	>
+		<div class="w-full max-w-sm rounded-2xl bg-popover p-4 text-sm">
+			<p class="font-semibold">¿Cruzar a {people(crossConfirm.people)}?</p>
+			<p class="mt-1 text-muted-foreground">
+				Se borran las {crossConfirm.saved} fotos/videos que guardaste de esas
+				personas. Eso no se puede deshacer.
+			</p>
+			<div class="mt-3 flex justify-end gap-2">
+				<button
+					type="button"
+					class="rounded-full bg-secondary px-4 py-1.5"
+					onclick={() => (crossConfirm = null)}
+				>
+					Cancelar
+				</button>
+				<button
+					type="button"
+					class="rounded-full bg-destructive px-4 py-1.5 text-white"
+					onclick={() => void crossNow()}
+				>
+					Cruzar
+				</button>
+			</div>
+		</div>
+	</div>
 {/if}
 <DeleteConversationsDialog
 	bind:open={deleteDialogOpen}
