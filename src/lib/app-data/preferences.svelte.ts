@@ -27,6 +27,8 @@ const preferencesSchema = z.object({
 	geohash: geohashSchema.nullable().default(null),
 	giphyConsent: z.boolean().default(false),
 	hapticFeedback: z.boolean().default(true),
+	/** Modo invisible: nothing that makes Grindr show you online. */
+	invisible: z.boolean().default(false),
 	onboardingComplete: z.boolean().default(false),
 	gridSearchFilters: gridSearchFiltersSchema.optional(),
 	notificationsEnabled: z.boolean().default(false),

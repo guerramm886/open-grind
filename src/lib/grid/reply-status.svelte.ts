@@ -21,7 +21,9 @@ const ALBUM_TYPES = new Set([
 ]);
 const MAX_PAGES = 40;
 const EVERY_MS = 30 * 60 * 1000;
-const PAUSE_MS = 400;
+const PAUSE_MS = 200;
+/** Chats read at the same time. */
+const CONCURRENCY = 4;
 
 type Status = {
 	/** Last chat activity when this was worked out. */
@@ -207,12 +209,14 @@ class ReplyStatus {
 			for (let page = 1; page <= MAX_PAGES; page += 1) {
 				const inbox = await getConversations({ page });
 				let anyNew = false;
-				for (const entry of inbox.entries) {
+				// Several chats at once (each worker takes the next one).
+				const queue = [...inbox.entries];
+				const readOne = async (entry: (typeof queue)[number]) => {
 					const data = entry.data;
 					const other = data.participants[0];
-					if (!other) continue;
+					if (!other) return;
 					const known = next[other.profileId];
-					if (known && known.at >= data.lastActivityTimestamp) continue;
+					if (known && known.at >= data.lastActivityTimestamp) return;
 					anyNew = true;
 					// Unread messages are theirs: they answered.
 					if (data.unreadCount > 0) {
@@ -223,13 +227,13 @@ class ReplyStatus {
 							sharedAlbum: known?.sharedAlbum ?? false,
 						};
 						changed = true;
-						continue;
+						return;
 					}
 					// Once they answered, that never changes.
 					if (known?.replied) {
 						next[other.profileId] = { ...known, at: data.lastActivityTimestamp };
 						changed = true;
-						continue;
+						return;
 					}
 					try {
 						let wrote = false;
@@ -271,7 +275,13 @@ class ReplyStatus {
 						/* try again next round */
 					}
 					await new Promise((resolve) => setTimeout(resolve, PAUSE_MS));
-				}
+				};
+				await Promise.all(
+					Array.from({ length: CONCURRENCY }, async () => {
+						for (let entry = queue.shift(); entry; entry = queue.shift())
+							await readOne(entry);
+					}),
+				);
 				if (changed) {
 					this.#byProfile = { ...next };
 					this.#persist();

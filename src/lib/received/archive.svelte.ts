@@ -656,14 +656,36 @@ class ReceivedArchive {
 		return this.#entries[id];
 	}
 
+	// Saved items grouped by chat, worked out once per change of the list
+	// (instead of going through every saved item for every person). Only a
+	// way of counting: it never changes what is saved.
+	#byConvCache: {
+		from: Record<string, ArchivedEntry>;
+		map: Map<string, ArchivedEntry[]>;
+	} | null = null;
+
+	#byConversation(): Map<string, ArchivedEntry[]> {
+		const entries = this.#entries;
+		if (this.#byConvCache?.from === entries) return this.#byConvCache.map;
+		const map = new Map<string, ArchivedEntry[]>();
+		for (const entry of Object.values(entries)) {
+			const list = map.get(entry.conversationId);
+			if (list) list.push(entry);
+			else map.set(entry.conversationId, [entry]);
+		}
+		for (const list of map.values())
+			list.sort((a, b) => b.savedAt - a.savedAt);
+		this.#byConvCache = { from: entries, map };
+		return map;
+	}
+
 	entriesFor(conversationId: string): ArchivedEntry[] {
-		return Object.values(this.#entries)
-			.filter((entry) => entry.conversationId === conversationId)
-			.sort((a, b) => b.savedAt - a.savedAt);
+		// A copy, so a caller can't change the shared grouping.
+		return this.#byConversation().get(conversationId)?.slice() ?? [];
 	}
 
 	archivedCount(conversationId: string): number {
-		return this.entriesFor(conversationId).length;
+		return this.#byConversation().get(conversationId)?.length ?? 0;
 	}
 
 	#sentCache: {
@@ -727,6 +749,11 @@ class ReceivedArchive {
 		hasAlbum: boolean;
 		hasDirect: boolean;
 	})[] {
+		const entries = this.#entries;
+		const people = this.#people;
+		const cached = this.#savedPeopleCache;
+		if (cached?.entries === entries && cached.people === people)
+			return cached.list.slice();
 		const byConv: Record<
 			string,
 			{
@@ -738,7 +765,7 @@ class ReceivedArchive {
 				hasDirect: boolean;
 			}
 		> = {};
-		for (const entry of Object.values(this.#entries)) {
+		for (const entry of Object.values(entries)) {
 			const prev = byConv[entry.conversationId];
 			byConv[entry.conversationId] = {
 				count: (prev?.count ?? 0) + 1,
@@ -749,16 +776,24 @@ class ReceivedArchive {
 				hasDirect: (prev?.hasDirect ?? false) || entry.albumId === null,
 			};
 		}
-		return Object.entries(byConv)
+		const list = Object.entries(byConv)
 			.map(([conversationId, stats]) => ({
 				conversationId,
-				name: this.#people[conversationId]?.name ?? null,
-				mediaHash: this.#people[conversationId]?.mediaHash ?? null,
-				lastActivity: this.#people[conversationId]?.lastActivity ?? null,
+				name: people[conversationId]?.name ?? null,
+				mediaHash: people[conversationId]?.mediaHash ?? null,
+				lastActivity: people[conversationId]?.lastActivity ?? null,
 				...stats,
 			}))
 			.sort((a, b) => b.lastSavedAt - a.lastSavedAt);
+		this.#savedPeopleCache = { entries, people, list };
+		return list.slice();
 	}
+
+	#savedPeopleCache: {
+		entries: Record<string, ArchivedEntry>;
+		people: Record<string, PersonRecord>;
+		list: ReturnType<ReceivedArchive["savedPeople"]>;
+	} | null = null;
 
 	notePerson(
 		conversationId: string,

@@ -96,6 +96,11 @@
 </Item.Root>
 <h2>Privacidad</h2>
 <PreferenceSwitchSetting
+	preference="invisible"
+	title="Modo invisible"
+	description="Ves chats, Recibidos y álbumes sin aparecer online: no se carga la cuadrícula ni se revisan los taps."
+/>
+<PreferenceSwitchSetting
 	preference="stayOnline"
 	title="Seguir online mientras la app está abierta"
 	description="Renueva tu estado online solo, mientras la app está abierta."

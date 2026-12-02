@@ -30,7 +30,9 @@ import {
 	getGrid,
 	type GridProfile,
 	patchCachedProfile,
+	type LazyGridProfile,
 	resolveLazyProfile,
+	resolveLazyProfiles,
 	setCachedProfile,
 } from "./grid";
 import {
@@ -507,17 +509,42 @@ class GridState {
 		);
 		if (missing.length === 0) return;
 		for (const id of missing) this.#included.add(id);
-		this.items = [
-			...this.items,
-			...missing.map(
-				(id): GridProfile => ({
-					type: "lazy",
-					id,
-					unread: null,
-					isVisiting: false,
-				}),
-			),
-		];
+		const lazy = missing.map(
+			(id): LazyGridProfile => ({
+				type: "lazy",
+				id,
+				unread: null,
+				isVisiting: false,
+			}),
+		);
+		this.items = [...this.items, ...lazy];
+		void this.#fillIncluded(lazy);
+	}
+
+	// Load the people brought in from afar in a few batches, instead of one
+	// request per tile as each scrolls into view.
+	async #fillIncluded(lazy: LazyGridProfile[]): Promise<void> {
+		const generation = this.#generation.current;
+		for (let start = 0; start < lazy.length; start += 50) {
+			const chunk = lazy.slice(start, start + 50);
+			try {
+				const resolved = await resolveLazyProfiles(chunk);
+				if (this.#generation.isStale(generation)) return;
+				const byId = new Map(resolved.map((profile) => [profile.id, profile]));
+				let changed = false;
+				const next = this.items.map((item) => {
+					const found = item.type === "lazy" ? byId.get(item.id) : undefined;
+					if (!found) return item;
+					setCachedProfile(found);
+					changed = true;
+					return found;
+				});
+				if (changed) this.items = next;
+			} catch (error) {
+				// The tiles still load one by one as before.
+				console.error("[grid] batch load failed", error);
+			}
+		}
 	}
 
 	async resolveProfile(id: number): Promise<void> {

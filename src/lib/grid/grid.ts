@@ -7,6 +7,7 @@ import { TtlCache } from "$lib/api/cache";
 import { clearProfileCaches, getProfiles } from "$lib/api/users/profiles";
 import { atHomeLocation } from "$lib/entitlements/honduras-hold";
 import { coarsenGeohash } from "$lib/model/geohash";
+import { isInvisible } from "$lib/presence/presence-gate";
 import { now } from "$lib/util/clock";
 import type { cascadeV4ResponseFullProfileV1Schema } from "$lib/model/browse/grid/cascade/response/v4";
 
@@ -88,6 +89,9 @@ function gridProfile({
 }
 
 export async function getGrid(query: Parameters<typeof getCascadeV4>[0]) {
+	// Loading the grid (and the location sent with it) shows you online.
+	if (await isInvisible())
+		return { items: [] as GridProfile[], nextPage: null, shuffled: false };
 	const response = await atHomeLocation(async () => {
 		if (query.favorites && !query.pageNumber) {
 			await updateLocation({ geohash: query.nearbyGeoHash }).then(
@@ -168,6 +172,26 @@ export async function resolveLazyProfile(
 ): Promise<RenderedGridProfile | null> {
 	const [resolved] = await getProfiles([profile.id]);
 	if (!resolved || resolved.profileId !== profile.id) return null;
+	return renderedFrom(profile, resolved);
+}
+
+/** Many at once (a few requests instead of one per person). */
+export async function resolveLazyProfiles(
+	profiles: readonly LazyGridProfile[],
+): Promise<RenderedGridProfile[]> {
+	if (profiles.length === 0) return [];
+	const resolved = await getProfiles(profiles.map((profile) => profile.id));
+	const byId = new Map(resolved.map((item) => [item.profileId, item]));
+	return profiles.flatMap((profile) => {
+		const found = byId.get(profile.id);
+		return found ? [renderedFrom(profile, found)] : [];
+	});
+}
+
+function renderedFrom(
+	profile: LazyGridProfile,
+	resolved: Awaited<ReturnType<typeof getProfiles>>[number],
+): RenderedGridProfile {
 	return {
 		type: "rendered",
 		id: resolved.profileId,

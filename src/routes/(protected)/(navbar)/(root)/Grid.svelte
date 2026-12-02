@@ -3,6 +3,11 @@
 
 	import { showErrorToast } from "$lib/api/error-toast";
 	import {
+		preferencesLoaded,
+		preferencesSnapshot,
+		setPreferences,
+	} from "$lib/app-data/preferences.svelte";
+	import {
 		type DrawerMedia,
 		getAllDrawerMedia,
 	} from "$lib/api/messaging/drawer";
@@ -282,6 +287,15 @@
 
 	$effect(() => gridState.attachView());
 
+	// Modo invisible: the grid stays empty on purpose (see getGrid).
+	const invisible = $derived(
+		preferencesLoaded() && preferencesSnapshot().invisible,
+	);
+	async function leaveInvisible() {
+		await setPreferences({ invisible: false });
+		void gridState.refresh();
+	}
+
 	// "Mostrar solo a los que les hablé… sin álbum": bring them in from the
 	// chats, even when they aren't among the nearby profiles.
 	$effect(() => {
@@ -459,6 +473,25 @@
 				las encuentra.
 			</p>
 		{/if}
+		{#if invisible}
+			<div
+				role="status"
+				class="flex w-full flex-col gap-2 rounded-xl border border-primary/40 bg-primary/10 p-3 text-sm"
+			>
+				<p>
+					<span class="font-semibold">Modo invisible.</span> No se carga la gente
+					cercana para que no aparezcas online. Chats, Recibidos y álbumes
+					andan igual.
+				</p>
+				<button
+					type="button"
+					class="self-start rounded-full bg-primary px-3 py-1 text-primary-foreground"
+					onclick={() => void leaveInvisible()}
+				>
+					Salir del modo invisible (te pone online)
+				</button>
+			</div>
+		{/if}
 	</div>
 	<div
 		bind:this={gridElement}
@@ -492,7 +525,7 @@
 				/>
 			</div>
 		{:else}
-			{#if gridState.profiles.length === 0}
+			{#if gridState.profiles.length === 0 && !invisible}
 				<EmptyGrid />
 			{/if}
 			{#each visibleProfiles as item (item.id)}

@@ -9,9 +9,12 @@ import {
 } from "$lib/model/browse/grid/search";
 import { coarsenGeohash } from "$lib/model/geohash";
 import { markOnlineRefreshed } from "$lib/presence/online-clock";
+import { InvisibleModeError, isInvisible } from "$lib/presence/presence-gate";
 import { urlSearchParamsCodec } from "$lib/util/url-search-params";
 
 export async function searchProfiles(query: z.infer<typeof searchQuerySchema>) {
+	// Browsing like the grid: not while invisible, to be safe.
+	if (await isInvisible()) throw new InvisibleModeError();
 	return await fetchRest(
 		"/v7/search?" +
 			new URLSearchParams(
@@ -23,6 +26,7 @@ export async function searchProfiles(query: z.infer<typeof searchQuerySchema>) {
 export async function getCascadeV4(
 	query: z.infer<typeof cascadeV4QuerySchema>,
 ) {
+	if (await isInvisible()) throw new InvisibleModeError();
 	const coarse = {
 		...query,
 		nearbyGeoHash: coarsenGeohash(query.nearbyGeoHash),

@@ -621,14 +621,15 @@ export class ReceivedPeople {
 				!swipeDecisions.isNope(p.profileId) && !this.#empty[p.conversationId]
 			);
 		});
+		const listed = new Set(list.map((p) => p.conversationId));
 		// Keep anyone whose media we've saved locally, even if Grindr locked
 		// their album or they vanished — otherwise you'd lose access to photos
 		// you already have. Merge them in if the live scan didn't surface them.
 		for (const saved of receivedArchive.savedPeople()) {
 			if (saved.profileId === null) continue;
 			if (swipeDecisions.isNope(saved.profileId)) continue;
-			if (list.some((p) => p.conversationId === saved.conversationId))
-				continue;
+			if (listed.has(saved.conversationId)) continue;
+			listed.add(saved.conversationId);
 			list.push({
 				conversationId: saved.conversationId,
 				profileId: saved.profileId,

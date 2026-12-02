@@ -11,7 +11,6 @@
 	import { guardDeletedPages } from "$lib/util/deleted-pages";
 	import { retryBrokenMediaWhenOnline } from "$lib/util/media-retry-signals";
 	import { getReceivedPeople } from "./(navbar)/received/received-people.svelte";
-	import { gridState } from "$lib/grid/grid-state.svelte";
 	import { replyStatus } from "$lib/grid/reply-status.svelte";
 
 	let {
@@ -30,17 +29,11 @@
 			getReceivedPeople(ourProfileId).startBackgroundArchive();
 	});
 
-	// "Nunca me contestaron": read the chats only once that filter is on.
+	// "Nunca me contestaron" and the other chat filters: read the chats from
+	// the start, so the filters are ready by the time they're turned on.
 	$effect(() => {
 		const ourProfileId = data?.ourProfileId;
-		if (
-			typeof ourProfileId === "number" &&
-			(gridState.hideUnanswered ||
-				gridState.hideUnansweredAlbum ||
-				gridState.onlyUnansweredNoAlbum ||
-				gridState.onlyPhotosAlbum)
-		)
-			replyStatus.start(ourProfileId);
+		if (typeof ourProfileId === "number") replyStatus.start(ourProfileId);
 	});
 
 	$effect(() => startOnlineHeartbeat());
