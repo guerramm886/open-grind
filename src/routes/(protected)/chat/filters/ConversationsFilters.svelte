@@ -9,6 +9,8 @@
 	import { topChrome } from "$lib/util/screen-chrome.svelte";
 	import type { ConversationFilters } from "$lib/chat/conversation-filters.svelte";
 	import type { ConversationFilterValues } from "$lib/model/messaging/conversation-filters";
+	import type { ExtraFiltersState } from "$lib/grid/extra-filters.svelte";
+	import MoreFilters from "../../(navbar)/(root)/top-bar/MoreFilters.svelte";
 	import DistanceQuickFilter from "./DistanceQuickFilter.svelte";
 	import PositionQuickFilter from "./PositionQuickFilter.svelte";
 
@@ -23,7 +25,15 @@
 		onToggleCrossed = () => {},
 		searchQuery = "",
 		onSearchChange = () => {},
+		extraFilters,
+		ageFilterOn = $bindable(false),
+		ageMin = $bindable(18),
+		ageMax = $bindable(99),
 	}: {
+		extraFilters: ExtraFiltersState;
+		ageFilterOn?: boolean;
+		ageMin?: number;
+		ageMax?: number;
 		filters: ConversationFilters;
 		onchange: (values: Partial<ConversationFilterValues>) => void;
 		inert?: boolean;
@@ -143,6 +153,38 @@
 		<QuickFilterButton active={hideCrossed} onclick={onToggleCrossed}>
 			Ocultar cruzados
 		</QuickFilterButton>
+		<MoreFilters
+			filters={extraFilters}
+			ontoggle={(name) => extraFilters.toggle(name)}
+			class="h-9 shrink-0 rounded-full"
+		/>
+		<QuickFilterButton
+			active={ageFilterOn}
+			onclick={() => (ageFilterOn = !ageFilterOn)}
+		>
+			Edad
+		</QuickFilterButton>
+		{#if ageFilterOn}
+			<div class="flex shrink-0 items-center gap-1 text-xs">
+				<input
+					type="number"
+					min="18"
+					max="99"
+					aria-label="Edad mínima"
+					bind:value={ageMin}
+					class="h-9 w-14 rounded-full bg-secondary px-2 text-center"
+				/>
+				<span>–</span>
+				<input
+					type="number"
+					min="18"
+					max="99"
+					aria-label="Edad máxima"
+					bind:value={ageMax}
+					class="h-9 w-14 rounded-full bg-secondary px-2 text-center"
+				/>
+			</div>
+		{/if}
 	</div>
 </ProgressiveBlur>
 

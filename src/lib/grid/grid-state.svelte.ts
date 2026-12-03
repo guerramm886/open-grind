@@ -45,52 +45,9 @@ import {
 import { buildCascadeQuery } from "./grid-query";
 import { GridSearchFiltersState } from "./grid-search-filters-state.svelte";
 import { swipeDecisions } from "./swipe-decisions.svelte";
-import { replyStatus } from "./reply-status.svelte";
-import { receivedArchive } from "$lib/received/archive.svelte";
+import { type ExtraFilter, ExtraFiltersState } from "./extra-filters.svelte";
 
 const PUSH_DEEPLINK_WAIT_MS = 5000;
-const EXTRA_FILTERS_KEY = "grid-extra-filters-v1";
-
-export const EXTRA_FILTERS = [
-	"hideSenders",
-	"hideUnanswered",
-	"hideUnansweredAlbum",
-	"onlyUnansweredNoAlbum",
-	"onlyPhotosAlbum",
-] as const;
-export type ExtraFilter = (typeof EXTRA_FILTERS)[number];
-const SHOW_ONLY_FILTERS: readonly ExtraFilter[] = [
-	"onlyUnansweredNoAlbum",
-	"onlyPhotosAlbum",
-];
-
-function readExtraFilters(): Record<string, boolean> {
-	try {
-		const parsed: unknown = JSON.parse(
-			localStorage.getItem(EXTRA_FILTERS_KEY) ?? "{}",
-		);
-		return typeof parsed === "object" && parsed !== null
-			? (parsed as Record<string, boolean>)
-			: {};
-	} catch {
-		return {};
-	}
-}
-
-function readExtraFilter(name: string): boolean {
-	return readExtraFilters()[name] === true;
-}
-
-function writeExtraFilter(name: string, on: boolean): void {
-	try {
-		localStorage.setItem(
-			EXTRA_FILTERS_KEY,
-			JSON.stringify({ ...readExtraFilters(), [name]: on }),
-		);
-	} catch {
-		/* kept for this session */
-	}
-}
 
 function searchKey(value: string): string {
 	return value
@@ -106,30 +63,7 @@ class GridState {
 	popularOnly = $state(false);
 	crossedOnly = $state(false);
 	/** "Más filtros" (each device keeps its own choice). */
-	hideSenders = $state(readExtraFilter("hideSenders"));
-	hideUnanswered = $state(readExtraFilter("hideUnanswered"));
-	hideUnansweredAlbum = $state(readExtraFilter("hideUnansweredAlbum"));
-	onlyUnansweredNoAlbum = $state(readExtraFilter("onlyUnansweredNoAlbum"));
-	onlyPhotosAlbum = $state(readExtraFilter("onlyPhotosAlbum"));
-
-	/** Talked, they sent photos, and we shared an album with them (ever). */
-	photosAndAlbum(profileId: number): boolean {
-		return (
-			replyStatus.hasSharedAlbum(profileId) &&
-			(receivedArchive.sentByProfile(profileId)?.count ?? 0) > 0
-		);
-	}
-
-	/** People a "Mostrar solo…" switch shows, even when not nearby. */
-	showOnlyIds(): number[] {
-		if (this.onlyUnansweredNoAlbum)
-			return replyStatus.unansweredNoAlbumIds();
-		if (this.onlyPhotosAlbum)
-			return replyStatus
-				.sharedAlbumIds()
-				.filter((id) => this.photosAndAlbum(id));
-		return [];
-	}
+	readonly extra = new ExtraFiltersState("grid-extra-filters-v1");
 	searchText = $state("");
 	descriptions = $state.raw<Record<number, string>>({});
 	searchingDescriptions = $state(false);
@@ -157,23 +91,7 @@ class GridState {
 			profiles: deduped.filter(
 				(profile) =>
 					!swipeDecisions.isNope(profile.id) &&
-					!(
-						this.hideSenders &&
-						(receivedArchive.sentByProfile(profile.id)?.count ??
-							0) > 0
-					) &&
-					!(
-						this.hideUnanswered &&
-						replyStatus.unanswered(profile.id, { albumOnly: false })
-					) &&
-					!(
-						this.hideUnansweredAlbum &&
-						replyStatus.unanswered(profile.id, { albumOnly: true })
-					) &&
-					(!this.onlyUnansweredNoAlbum ||
-						replyStatus.unansweredNoAlbum(profile.id)) &&
-					(!this.onlyPhotosAlbum ||
-						this.photosAndAlbum(profile.id)) &&
+					this.extra.passes(profile.id) &&
 					// Lazy items stay until they resolve; popularity is unknown
 					// until then.
 					(!this.popularOnly ||
@@ -259,25 +177,8 @@ class GridState {
 		this.#resetScrollToTop();
 	}
 
-	/**
-	 * "Ocultar…" switches combine with each other; a "Mostrar solo…" one
-	 * stands alone: turning it on turns everything else off, and turning on
-	 * any "Ocultar…" turns the "Mostrar solo…" ones off.
-	 */
 	toggleExtraFilter(name: ExtraFilter): void {
-		const on = !this[name];
-		if (on) {
-			const off: readonly ExtraFilter[] = SHOW_ONLY_FILTERS.includes(name)
-				? EXTRA_FILTERS.filter((other) => other !== name)
-				: SHOW_ONLY_FILTERS;
-			for (const other of off) {
-				if (!this[other]) continue;
-				this[other] = false;
-				writeExtraFilter(other, false);
-			}
-		}
-		this[name] = on;
-		writeExtraFilter(name, on);
+		this.extra.toggle(name);
 		this.#resetScrollToTop();
 	}
 

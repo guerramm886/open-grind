@@ -305,13 +305,11 @@
 	// chats, even when they aren't among the nearby profiles.
 	$effect(() => {
 		if (gridState.loading) return;
-		const showOnly =
-			gridState.onlyUnansweredNoAlbum || gridState.onlyPhotosAlbum;
-		if (!showOnly) {
+		if (gridState.extra.showOnly === null) {
 			untrack(() => gridState.dropIncluded());
 			return;
 		}
-		const ids = gridState.showOnlyIds();
+		const ids = gridState.extra.showOnlyIds();
 		// Not again every time a tile loads: only when the list of people
 		// changes (or the grid reloads).
 		untrack(() => gridState.includeProfiles(ids));
@@ -477,7 +475,7 @@
 			{/if}
 		{/if}
 		{#if sendStatus}<p role="status">{sendStatus}</p>{/if}
-		{#if (gridState.onlyUnansweredNoAlbum || gridState.onlyPhotosAlbum) && replyStatus.scanning}
+		{#if gridState.extra.showOnly !== null && replyStatus.scanning}
 			<p role="status" class="w-full text-sm text-muted-foreground">
 				Revisando tus chats… las personas van apareciendo a medida que
 				las encuentra.

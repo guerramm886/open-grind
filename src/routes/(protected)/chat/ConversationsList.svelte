@@ -1,12 +1,16 @@
 <script lang="ts">
-	import { onDestroy, tick } from "svelte";
+	import { onDestroy, tick, untrack } from "svelte";
 	import { toast } from "svelte-sonner";
 
 	import {
 		addFavoriteUser,
 		removeFavoriteUser,
 	} from "$lib/api/users/favorites";
-	import { mergeProfileEditIntoCaches } from "$lib/api/users/profiles";
+	import {
+		getProfile,
+		mergeProfileEditIntoCaches,
+	} from "$lib/api/users/profiles";
+	import { ExtraFiltersState } from "$lib/grid/extra-filters.svelte";
 	import { receivedArchive } from "$lib/received/archive.svelte";
 
 	import { getConversations } from "$lib/chat/conversations-context.svelte";
@@ -69,6 +73,68 @@
 
 	let searchQuery = $state("");
 
+	// "Más filtros", the same switches as in the grid (own choice here).
+	const extraFilters = new ExtraFiltersState(
+		`chat-extra-filters-${conversations.ourProfileId}`,
+	);
+
+	// Age, apart from "Más filtros". Chats don't carry it: each profile is
+	// read once, a few at a time, only while the filter is on.
+	const ageKey = `chat-age-filter-${conversations.ourProfileId}`;
+	let ageFilterOn = $state(false);
+	let ageMin = $state(18);
+	let ageMax = $state(99);
+	try {
+		const saved: unknown = JSON.parse(localStorage.getItem(ageKey) ?? "{}");
+		if (typeof saved === "object" && saved !== null) {
+			const s = saved as Record<string, unknown>;
+			if (typeof s.on === "boolean") ageFilterOn = s.on;
+			if (typeof s.min === "number") ageMin = s.min;
+			if (typeof s.max === "number") ageMax = s.max;
+		}
+	} catch {
+		/* Storage may be unavailable. */
+	}
+	$effect(() => {
+		const value = JSON.stringify({ on: ageFilterOn, min: ageMin, max: ageMax });
+		try {
+			localStorage.setItem(ageKey, value);
+		} catch {
+			/* Keep it for this session. */
+		}
+	});
+	let ages = $state.raw<Record<number, number | null>>({});
+	const ageQueue: number[] = [];
+	const ageQueued = new Set<number>();
+	let ageWorkers = 0;
+	function ensureAge(profileId: number) {
+		if (profileId in ages || ageQueued.has(profileId)) return;
+		ageQueued.add(profileId);
+		ageQueue.push(profileId);
+		while (ageWorkers < 3 && ageQueue.length > 0) {
+			ageWorkers += 1;
+			void (async () => {
+				for (let id = ageQueue.shift(); id !== undefined; id = ageQueue.shift()) {
+					let age: number | null = null;
+					try {
+						age = (await getProfile(id)).age ?? null;
+					} catch {
+						/* unknown */
+					}
+					ages = { ...ages, [id]: age };
+				}
+				ageWorkers -= 1;
+			})();
+		}
+	}
+	$effect(() => {
+		if (!ageFilterOn) return;
+		for (const entry of conversations.entries) {
+			const profileId = entry.data.participants[0]?.profileId;
+			if (profileId !== undefined) untrack(() => ensureAge(profileId));
+		}
+	});
+
 	const orderedEntries = $derived.by(() => {
 		let base =
 			sortOrder === "recent"
@@ -85,6 +151,22 @@
 				const profileId = entry.data.participants[0]?.profileId;
 				return (
 					profileId === undefined || !swipeDecisions.isNope(profileId)
+				);
+			});
+		}
+		if (extraFilters.activeCount > 0) {
+			base = base.filter((entry) => {
+				const profileId = entry.data.participants[0]?.profileId;
+				return profileId !== undefined && extraFilters.passes(profileId);
+			});
+		}
+		if (ageFilterOn) {
+			base = base.filter((entry) => {
+				const profileId = entry.data.participants[0]?.profileId;
+				if (profileId === undefined) return false;
+				const age = ages[profileId];
+				return (
+					age !== null && age !== undefined && age >= ageMin && age <= ageMax
 				);
 			});
 		}
@@ -520,6 +602,10 @@
 			onToggleCrossed={toggleHideCrossed}
 			{searchQuery}
 			onSearchChange={(value) => (searchQuery = value)}
+			{extraFilters}
+			bind:ageFilterOn
+			bind:ageMin
+			bind:ageMax
 			inert={selecting}
 			locked={filtersLocked}
 		/>

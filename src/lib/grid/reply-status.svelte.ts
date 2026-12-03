@@ -31,7 +31,15 @@ type Status = {
 	wrote: boolean;
 	replied: boolean;
 	sharedAlbum: boolean;
+	/** Who wrote the chat's first message (null: too long to tell). Missing
+	 *  on entries saved before this was tracked: those get read again once. */
+	first?: "us" | "them" | null;
+	/** The newest message is ours: waiting for their answer. */
+	lastFromUs?: boolean;
 };
+
+/** Pages read back to find who started a chat (a long one stays unknown). */
+const FIRST_PAGES = 15;
 
 function load(): Record<number, Status> {
 	try {
@@ -157,12 +165,35 @@ class ReplyStatus {
 			.filter((id) => this.unansweredNoAlbum(id));
 	}
 
+	/** They wrote the chat's first message. */
+	theyStarted(profileId: number): boolean {
+		return this.#byProfile[profileId]?.first === "them";
+	}
+
+	theyStartedIds(): number[] {
+		return Object.keys(this.#byProfile)
+			.map(Number)
+			.filter((id) => this.theyStarted(id));
+	}
+
+	/** The last message is ours: waiting for their answer. */
+	waitingForReply(profileId: number): boolean {
+		return this.#byProfile[profileId]?.lastFromUs === true;
+	}
+
+	waitingForReplyIds(): number[] {
+		return Object.keys(this.#byProfile)
+			.map(Number)
+			.filter((id) => this.waitingForReply(id));
+	}
+
 	/** An album was just shared from here: they move to the album filter. */
 	markSharedAlbum(profileId: number): void {
 		const status = this.#byProfile[profileId];
 		this.#byProfile = {
 			...this.#byProfile,
 			[profileId]: {
+				...status,
 				at: status?.at ?? 0,
 				wrote: true,
 				replied: status?.replied ?? false,
@@ -216,39 +247,40 @@ class ReplyStatus {
 					const other = data.participants[0];
 					if (!other) return;
 					const known = next[other.profileId];
-					if (known && known.at >= data.lastActivityTimestamp) return;
+					if (
+						known &&
+						known.at >= data.lastActivityTimestamp &&
+						known.first !== undefined
+					)
+						return;
 					anyNew = true;
-					// Unread messages are theirs: they answered.
-					if (data.unreadCount > 0) {
-						next[other.profileId] = {
-							at: data.lastActivityTimestamp,
-							wrote: known?.wrote ?? false,
-							replied: true,
-							sharedAlbum: known?.sharedAlbum ?? false,
-						};
-						changed = true;
-						return;
-					}
-					// Once they answered, that never changes.
-					if (known?.replied) {
-						next[other.profileId] = { ...known, at: data.lastActivityTimestamp };
-						changed = true;
-						return;
-					}
+					// Who started it never changes once known.
+					const needFirst = known?.first === undefined;
 					try {
-						let wrote = false;
-						let replied = false;
-						let sharedAlbum = false;
+						// Once they answered, that never changes; unread
+						// messages are theirs, so they answered.
+						let replied = known?.replied === true || data.unreadCount > 0;
+						let wrote = known?.wrote ?? false;
+						let sharedAlbum = known?.sharedAlbum ?? false;
 						let complete = false;
+						let lastFromUs: boolean | undefined;
+						let oldestSender: number | undefined;
 						let pageKey: string | undefined;
-						// Read back until they answered or the chat starts (a
-						// few pages at most; if unsure, they count as answered).
-						for (let turn = 0; turn < 6 && !replied; turn += 1) {
+						// Newest page first: it says whose the last message is.
+						// Then read back until they answered (a few pages; if
+						// unsure, they count as answered) and, the first time,
+						// until the chat starts, to see who wrote first.
+						const limit = needFirst ? FIRST_PAGES : 6;
+						for (let turn = 0; turn < limit; turn += 1) {
+							if (turn > 0 && replied && !needFirst) break;
 							const messages = await getConversationMessages({
 								conversationId: data.conversationId,
 								pageKey,
 							});
 							for (const message of messages.messages) {
+								if (lastFromUs === undefined && !message.unsent)
+									lastFromUs = message.senderId === us;
+								oldestSender = message.senderId;
 								if (message.senderId === us) {
 									wrote = true;
 									if (ALBUM_TYPES.has(message.type)) sharedAlbum = true;
@@ -264,11 +296,19 @@ class ReplyStatus {
 							pageKey = last;
 							await new Promise((resolve) => setTimeout(resolve, PAUSE_MS));
 						}
+						let first = known?.first;
+						if (needFirst) {
+							if (!complete || oldestSender === undefined) first = null;
+							else first = oldestSender === us ? "us" : "them";
+						}
 						next[other.profileId] = {
 							at: data.lastActivityTimestamp,
 							wrote,
 							replied: replied || !complete,
 							sharedAlbum,
+							first,
+							// Unread messages are theirs.
+							lastFromUs: data.unreadCount > 0 ? false : (lastFromUs ?? false),
 						};
 						changed = true;
 					} catch {
