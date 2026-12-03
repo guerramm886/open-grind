@@ -492,6 +492,8 @@ class ReceivedArchive {
 			baseName: this.galleryBase(entry),
 			isVideo: entry.kind === "video",
 			contentType: entry.contentType || null,
+			// Asked for: visible even while the automatic copies are hidden.
+			visible: true,
 		});
 		this.#galleryDone.add(id);
 		return true;
@@ -612,6 +614,22 @@ class ReceivedArchive {
 
 	/** `persona_id/fecha_id`: where a copy of this entry goes, one folder per
 	 *  person (the phone's gallery and the home server use the same names). */
+	/** Same place for something not kept in the app (yet). */
+	galleryBaseFor(item: ArchivableItem): string {
+		return this.galleryBase({
+			id: item.id,
+			conversationId: item.conversationId,
+			profileId: item.profileId,
+			kind: item.kind,
+			contentType: item.contentType,
+			name: item.name,
+			albumId: item.albumId,
+			savedAt: Date.now(),
+			sentAt: item.sentAt,
+			fileName: "",
+		});
+	}
+
 	galleryBase(entry: ArchivedEntry): string {
 		const person = this.#people[entry.conversationId]?.name ?? entry.name;
 		const folder =

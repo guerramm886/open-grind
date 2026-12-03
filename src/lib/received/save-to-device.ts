@@ -60,9 +60,12 @@ function downloadUrl(url: string, item: ReceivedItem): void {
 }
 
 export async function saveItemToDevice(item: ReceivedItem): Promise<void> {
-	// Already saved in the app: use that copy. Grindr often stops serving
-	// what was sent (viewed once, album locked), and such items have no URL,
-	// so going to Grindr made the button fail.
+	// Keep it in the app first, then copy that copy to the gallery, always
+	// into this person's visible folder (Martins Grindr › persona), photos and
+	// videos alike. Grindr often stops serving what was sent (viewed once,
+	// album locked): the app's copy works anyway.
+	if (!receivedArchive.isArchived(item.id) && item.rawUrl !== "")
+		await receivedArchive.save(archivableFromItem(item));
 	if (receivedArchive.isArchived(item.id)) {
 		if (await receivedArchive.copyToGallery(item.id)) return;
 		if (!isTauri()) {
@@ -74,12 +77,10 @@ export async function saveItemToDevice(item: ReceivedItem): Promise<void> {
 		}
 	}
 	if (item.rawUrl === "") throw new Error("Sin copia ni enlace para guardar");
-	// Best-effort in-app copy (may be unavailable on device); the gallery save
-	// below is the reliable one.
-	if (item.rawUrl !== "") void receivedArchive.save(archivableFromItem(item));
+	// The app couldn't keep it: download straight to the same person folder.
 	await saveUrlToDevice({
 		rawUrl: item.rawUrl,
-		baseName: item.id.replace(/[^a-z0-9]/gi, "_"),
+		baseName: receivedArchive.galleryBaseFor(archivableFromItem(item)),
 		isVideo: item.kind === "video",
 	});
 }

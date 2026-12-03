@@ -33,7 +33,6 @@
 	import {
 		GALLERY_FOLDER,
 		saveItemToDevice,
-		saveUrlToDevice,
 	} from "$lib/received/save-to-device";
 	import { canGoBack, returnTo } from "$lib/util/history";
 	import { topChrome } from "$lib/util/screen-chrome.svelte";
@@ -208,17 +207,8 @@
 		});
 	});
 
-	let nameOpen = $state(false);
-	let namePrefix = $state("perfil");
-
-	function openSaveAll() {
-		namePrefix =
-			(result?.profile?.name || "perfil").replace(/[^a-z0-9_-]/gi, "_") ||
-			"perfil";
-		saveResult = null;
-		nameOpen = true;
-	}
-
+	// Everything goes to this person's one folder (Galería › Martins Grindr ›
+	// persona), photos and videos alike, always visible.
 	async function saveAllToGallery() {
 		if (!result || savingAll) return;
 		// Everything shown: live items and the ones only kept in the app (no
@@ -227,10 +217,6 @@
 			(i) => i.available || receivedArchive.isArchived(i.id),
 		);
 		if (items.length === 0) return;
-		const prefix =
-			(namePrefix.trim() || "perfil").replace(/[^a-z0-9_-]/gi, "_") ||
-			"perfil";
-		nameOpen = false;
 		savingAll = true;
 		savedDone = 0;
 		savedTotal = items.length;
@@ -240,16 +226,7 @@
 			const item = items[i];
 			if (!item) continue;
 			try {
-				// Saved in the app: copy that (works even when Grindr no
-				// longer serves it). Otherwise download it from Grindr.
-				if (receivedArchive.isArchived(item.id) || item.rawUrl === "")
-					await saveItemToDevice(item);
-				else
-					await saveUrlToDevice({
-						rawUrl: item.rawUrl,
-						baseName: `${prefix}-${i + 1}`,
-						isVideo: item.kind === "video",
-					});
+				await saveItemToDevice(item);
 			} catch (error) {
 				failed += 1;
 				console.error("[received] save failed", error);
@@ -554,56 +531,22 @@
 		</div>
 	{/if}
 	<div class="flex flex-wrap items-center gap-2">
-		{#if !nameOpen}
-			<button
-				type="button"
-				disabled={savingAll || !result || result.items.length === 0}
-				class="flex items-center gap-1.5 rounded-full bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow transition active:scale-95 active:brightness-90 disabled:opacity-50"
-				onclick={openSaveAll}
-			>
-				<DownloadSimpleIcon weight="bold" class="size-4" />
-				{#if savingAll}
-					Guardando {savedDone}/{savedTotal}…
-				{:else}
-					Guardar todo en galería
-				{/if}
-			</button>
-			<span class="text-2xs text-muted-foreground">
-				Se guardan en Galería › {GALLERY_FOLDER}
-			</span>
-		{:else}
-			<div class="flex w-full flex-col gap-1.5">
-				<label for="save-prefix" class="text-xs font-medium">
-					Guardar con nombre:
-				</label>
-				<input
-					id="save-prefix"
-					bind:value={namePrefix}
-					class="w-full rounded-lg bg-secondary px-2 py-1.5 text-base"
-				/>
-				<p class="text-2xs text-muted-foreground">
-					En Galería › {GALLERY_FOLDER}, como {namePrefix.trim() ||
-						"perfil"}-1, -2, …
-				</p>
-				<div class="flex justify-end gap-2">
-					<button
-						type="button"
-						class="rounded-full bg-secondary px-3 py-1.5 text-sm font-medium"
-						onclick={() => (nameOpen = false)}
-					>
-						Cancelar
-					</button>
-					<button
-						type="button"
-						class="flex items-center gap-1.5 rounded-full bg-primary px-4 py-1.5 text-sm font-semibold text-primary-foreground transition active:scale-95"
-						onclick={() => void saveAllToGallery()}
-					>
-						<DownloadSimpleIcon weight="bold" class="size-4" />
-						Guardar en galería
-					</button>
-				</div>
-			</div>
-		{/if}
+		<button
+			type="button"
+			disabled={savingAll || !result || result.items.length === 0}
+			class="flex items-center gap-1.5 rounded-full bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow transition active:scale-95 active:brightness-90 disabled:opacity-50"
+			onclick={() => void saveAllToGallery()}
+		>
+			<DownloadSimpleIcon weight="bold" class="size-4" />
+			{#if savingAll}
+				Guardando {savedDone}/{savedTotal}…
+			{:else}
+				Guardar todo en galería
+			{/if}
+		</button>
+		<span class="text-2xs text-muted-foreground">
+			Todo en Galería › {GALLERY_FOLDER} › {result?.profile?.name || "su carpeta"}
+		</span>
 	</div>
 	{#if savingAll || saveResult}
 		<div

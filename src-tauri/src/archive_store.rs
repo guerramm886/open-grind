@@ -203,6 +203,7 @@ pub async fn archive_store_to_gallery(
 	base_name: String,
 	is_video: bool,
 	content_type: Option<String>,
+	visible: Option<bool>,
 ) -> Result<(), String> {
 	let clean: String = base_name
 		.chars()
@@ -216,7 +217,8 @@ pub async fn archive_store_to_gallery(
 	tauri::async_runtime::spawn_blocking(move || {
 		let source = path_of(&app, &file_name)?;
 		let (ext, _mime) = crate::gallery::ext_and_mime(content_type.as_deref(), is_video);
-		let hidden = GALLERY_HIDDEN.load(Ordering::SeqCst);
+		// A copy the user asked for (download / save all) is always visible.
+		let hidden = visible != Some(true) && GALLERY_HIDDEN.load(Ordering::SeqCst);
 		let target_base = if hidden { hidden_root() } else { shown_root() }.join(&base);
 		let direct = (|| -> io::Result<()> {
 			if hidden {
@@ -226,6 +228,11 @@ pub async fn archive_store_to_gallery(
 				fs::create_dir_all(parent)?;
 			}
 			let mut target = target_base.with_extension(ext);
+			// Already copied there (same file, same size): don't duplicate.
+			let source_len = fs::metadata(&source)?.len();
+			if fs::metadata(&target).is_ok_and(|meta| meta.len() == source_len) {
+				return Ok(());
+			}
 			for copy in 2..100 {
 				if !target.exists() {
 					break;
