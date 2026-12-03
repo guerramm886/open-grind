@@ -14,6 +14,7 @@ import {
 	archivableFromItem,
 	detectReceivedMedia,
 	loadReceivedMedia,
+	saveProfilePhotos,
 } from "$lib/received/received-media";
 import type { Conversation } from "$lib/model/messaging/conversations";
 
@@ -64,6 +65,30 @@ function personFromConversation(entry: Conversation): Person | null {
 	};
 }
 
+function readRecord(key: string): Record<string, unknown> {
+	try {
+		const raw = localStorage.getItem(key);
+		const value: unknown = raw ? JSON.parse(raw) : {};
+		return typeof value === "object" && value !== null && !Array.isArray(value)
+			? (value as Record<string, unknown>)
+			: {};
+	} catch {
+		return {};
+	}
+}
+
+function writeRecord(key: string, value: Record<string, unknown>): void {
+	try {
+		localStorage.setItem(key, JSON.stringify(value));
+	} catch {
+		/* storage full or unavailable */
+	}
+}
+
+/** A kept person's profile is looked at again at least this often. */
+const PROFILE_RECHECK_MS = 24 * 60 * 60_000;
+const PROFILE_PAUSE_MS = 1500;
+
 const SCAN_CONCURRENCY = 4;
 const TARGET_SENDERS = 18;
 const MAX_PAGES = 10;
@@ -103,14 +128,39 @@ export class ReceivedPeople {
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- once-per-session guard, not reactive
 	#albumArchivedFor = new Set<string>();
 
+	// People you had a back-and-forth chat with (conversationId → profileId).
+	// Their profile photos are kept, like a sender's. Never shrinks: only
+	// crossing someone out stops it (and deletes what was saved).
+	#mutual: Record<string, number> = {};
+	readonly #mutualKey: string;
+	// When each kept person's profile was last checked for new photos, and the
+	// main photo seen then (a change means they edited their profile).
+	#profileChecks: Record<string, { at: number; hash: string | null }> = {};
+	readonly #profileChecksKey: string;
+	#profileQueue: { conversationId: string; profileId: number; hash: string | null }[] = [];
+	// Main photo of each chat's person as the inbox last showed it.
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, not reactive
+	#hashSeen = new Map<string, string | null>();
+	// Chat activity when each non-sender conversation was last probed.
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, not reactive
+	#probedActivity = new Map<string, number>();
+	#profileRunning = false;
+
 	constructor(ourProfileId: number) {
 		this.#ourProfileId = ourProfileId;
 		this.#prefsKey = `received-prefs-${ourProfileId}`;
 		this.#emptyKey = `received-empty-${ourProfileId}`;
 		this.#sendersKey = `received-senders-${ourProfileId}`;
+		this.#mutualKey = `received-mutual-${ourProfileId}`;
+		this.#profileChecksKey = `received-profile-checks-${ourProfileId}`;
 		this.#loadPrefs();
 		this.#loadEmpty();
 		this.#loadSenders();
+		this.#mutual = readRecord(this.#mutualKey) as Record<string, number>;
+		this.#profileChecks = readRecord(this.#profileChecksKey) as Record<
+			string,
+			{ at: number; hash: string | null }
+		>;
 		// Fill in / refresh in the background; the cached list shows instantly.
 		void this.scanMore();
 		// People cached by an older version have no send date yet.
@@ -319,6 +369,8 @@ export class ReceivedPeople {
 						ourProfileId: this.#ourProfileId,
 					});
 					person.albumInApi = kinds.hasAlbum;
+					if (kinds.mutual)
+						this.#noteMutual(person.conversationId, person.profileId);
 					if (kinds.hasAlbum) person.hasAlbum = true;
 					if (kinds.hasDirect) person.hasDirect = true;
 					if (kinds.mediaAt > 0) person.mediaAt = kinds.mediaAt;
@@ -438,6 +490,14 @@ export class ReceivedPeople {
 		for (const entry of result.entries) {
 			const person = personFromConversation(entry);
 			if (!person) continue;
+			this.#hashSeen.set(person.conversationId, person.mediaHash);
+			// Someone whose photos are kept changed their main photo: save the
+			// new one (the old one stays saved).
+			if (
+				this.isMutual(person.conversationId) ||
+				this.senders.some((p) => p.conversationId === person.conversationId)
+			)
+				this.#keepProfilePhotos(person);
 			if (this.#seen.has(person.conversationId)) {
 				// Already known: just freshen what changes over time.
 				const known = this.senders.find(
@@ -450,10 +510,16 @@ export class ReceivedPeople {
 					known.favorite = person.favorite;
 					known.lastActivity = person.lastActivity;
 					known.onlineUntil = person.onlineUntil;
+					continue;
 				}
-				continue;
+				// Not a sender yet, but the chat moved since we looked (a reply,
+				// new photos): look again.
+				const probedAt = this.#probedActivity.get(person.conversationId);
+				if (probedAt === undefined || person.lastActivity <= probedAt)
+					continue;
 			}
 			this.#seen.add(person.conversationId);
+			this.#probedActivity.set(person.conversationId, person.lastActivity);
 			candidates.push(person);
 		}
 		await this.#probe(candidates);
@@ -472,6 +538,11 @@ export class ReceivedPeople {
 						conversationId: person.conversationId,
 						ourProfileId: this.#ourProfileId,
 					});
+					// A back-and-forth chat: keep their profile photos from now on.
+					if (kinds.mutual) {
+						this.#noteMutual(person.conversationId, person.profileId);
+						this.#keepProfilePhotos(person);
+					}
 					if (kinds.hasAlbum || kinds.hasDirect) {
 						person.hasAlbum = kinds.hasAlbum;
 						person.hasDirect = kinds.hasDirect;
@@ -537,9 +608,8 @@ export class ReceivedPeople {
 					const keep = items.filter(
 						(item) => item.available && item.rawUrl !== "",
 					);
-					// Their profile photos only for people who sent something.
-					const sent = keep.filter((item) => item.source !== "profile");
-					if (sent.length === 0) continue;
+					// Everyone here sent something, so their profile photos are
+					// kept too, even once what they sent is no longer viewable.
 					const missing = keep.filter(
 						(item) => !receivedArchive.isArchived(item.id),
 					);
@@ -559,6 +629,68 @@ export class ReceivedPeople {
 			}
 		} finally {
 			this.#archiveRunning = false;
+		}
+	}
+
+	/** You and this chat's person both wrote: their profile photos are kept. */
+	isMutual(conversationId: string): boolean {
+		return conversationId in this.#mutual;
+	}
+
+	#noteMutual(conversationId: string, profileId: number): void {
+		if (this.#mutual[conversationId] === profileId) return;
+		this.#mutual = { ...this.#mutual, [conversationId]: profileId };
+		writeRecord(this.#mutualKey, this.#mutual);
+	}
+
+	/**
+	 * Save this person's profile photos (new ones only) if it's their first
+	 * time, their main photo changed, or a day passed since the last look.
+	 */
+	#keepProfilePhotos(person: {
+		conversationId: string;
+		profileId: number;
+		mediaHash: string | null;
+	}): void {
+		if (swipeDecisions.isNope(person.profileId)) return;
+		const last = this.#profileChecks[person.conversationId];
+		const due =
+			last === undefined ||
+			Date.now() - last.at >= PROFILE_RECHECK_MS ||
+			(person.mediaHash !== null && person.mediaHash !== last.hash);
+		if (!due) return;
+		if (this.#profileQueue.some((p) => p.conversationId === person.conversationId))
+			return;
+		this.#profileQueue.push({
+			conversationId: person.conversationId,
+			profileId: person.profileId,
+			hash: person.mediaHash,
+		});
+		if (!this.#profileRunning) void this.#drainProfiles();
+	}
+
+	async #drainProfiles(): Promise<void> {
+		this.#profileRunning = true;
+		try {
+			for (let job = this.#profileQueue.shift(); job; job = this.#profileQueue.shift()) {
+				if (swipeDecisions.isNope(job.profileId)) continue;
+				try {
+					await saveProfilePhotos({
+						conversationId: job.conversationId,
+						profileId: job.profileId,
+					});
+					this.#profileChecks = {
+						...this.#profileChecks,
+						[job.conversationId]: { at: Date.now(), hash: job.hash },
+					};
+					writeRecord(this.#profileChecksKey, this.#profileChecks);
+				} catch {
+					/* profile unreadable now; tried again on a later pass */
+				}
+				await new Promise((resolve) => setTimeout(resolve, PROFILE_PAUSE_MS));
+			}
+		} finally {
+			this.#profileRunning = false;
 		}
 	}
 
@@ -588,7 +720,19 @@ export class ReceivedPeople {
 			} catch {
 				/* next pass */
 			}
-			for (const person of this.senders) void this.#archiveAlbums(person);
+			for (const person of this.senders) {
+				void this.#archiveAlbums(person);
+				this.#keepProfilePhotos(person);
+			}
+			const senderIds = new Set(this.senders.map((p) => p.conversationId));
+			for (const [conversationId, profileId] of Object.entries(this.#mutual)) {
+				if (senderIds.has(conversationId)) continue;
+				this.#keepProfilePhotos({
+					conversationId,
+					profileId,
+					mediaHash: this.#hashSeen.get(conversationId) ?? null,
+				});
+			}
 		};
 		setTimeout(() => void pass(), 20_000);
 		setInterval(() => void pass(), 30 * 60_000);

@@ -50,10 +50,33 @@ export async function saveUrlToDevice({
 	setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
 }
 
+function downloadUrl(url: string, item: ReceivedItem): void {
+	const a = document.createElement("a");
+	a.href = url;
+	a.download = `${item.id.replace(/[^a-z0-9]/gi, "_")}.${item.kind === "video" ? "mp4" : "jpg"}`;
+	document.body.appendChild(a);
+	a.click();
+	a.remove();
+}
+
 export async function saveItemToDevice(item: ReceivedItem): Promise<void> {
+	// Already saved in the app: use that copy. Grindr often stops serving
+	// what was sent (viewed once, album locked), and such items have no URL,
+	// so going to Grindr made the button fail.
+	if (receivedArchive.isArchived(item.id)) {
+		if (await receivedArchive.copyToGallery(item.id)) return;
+		if (!isTauri()) {
+			const local = await receivedArchive.objectUrl(item.id);
+			if (local) {
+				downloadUrl(local, item);
+				return;
+			}
+		}
+	}
+	if (item.rawUrl === "") throw new Error("Sin copia ni enlace para guardar");
 	// Best-effort in-app copy (may be unavailable on device); the gallery save
 	// below is the reliable one.
-	void receivedArchive.save(archivableFromItem(item));
+	if (item.rawUrl !== "") void receivedArchive.save(archivableFromItem(item));
 	await saveUrlToDevice({
 		rawUrl: item.rawUrl,
 		baseName: item.id.replace(/[^a-z0-9]/gi, "_"),

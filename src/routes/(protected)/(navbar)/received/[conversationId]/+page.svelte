@@ -32,6 +32,7 @@
 	} from "$lib/received/received-media";
 	import {
 		GALLERY_FOLDER,
+		saveItemToDevice,
 		saveUrlToDevice,
 	} from "$lib/received/save-to-device";
 	import { canGoBack, returnTo } from "$lib/util/history";
@@ -192,9 +193,17 @@
 			// Videos too: nothing they sent should be lost.
 			const keep = items.filter((i) => i.available);
 			const sent = keep.filter((i) => i.source !== "profile");
-			// Keep their profile photos locally too, but only for people who
-			// actually sent you something; otherwise archive nothing.
-			const toSave = sent.length > 0 ? keep : [];
+			// Keep their profile photos too for people who sent you something
+			// (even if it's no longer viewable) or that you chatted back and
+			// forth with. Photos they later take off stay saved.
+			const profileId = result?.profile?.profileId;
+			const kept =
+				sent.length > 0 ||
+				receivedArchive.archivedCount(conversationId) > 0 ||
+				getReceivedPeople(data.ourProfileId).isMutual(conversationId);
+			const crossed =
+				profileId !== undefined && swipeDecisions.isNope(profileId);
+			const toSave = kept && !crossed ? keep : [];
 			void receivedArchive.saveMany(toSave.map(archivableFromItem));
 		});
 	});
@@ -212,7 +221,11 @@
 
 	async function saveAllToGallery() {
 		if (!result || savingAll) return;
-		const items = result.items.filter((i) => i.available);
+		// Everything shown: live items and the ones only kept in the app (no
+		// longer on Grindr), which used to be skipped ("6 guardados" of 8).
+		const items = result.items.filter(
+			(i) => i.available || receivedArchive.isArchived(i.id),
+		);
 		if (items.length === 0) return;
 		const prefix =
 			(namePrefix.trim() || "perfil").replace(/[^a-z0-9_-]/gi, "_") ||
@@ -227,11 +240,16 @@
 			const item = items[i];
 			if (!item) continue;
 			try {
-				await saveUrlToDevice({
-					rawUrl: item.rawUrl,
-					baseName: `${prefix}-${i + 1}`,
-					isVideo: item.kind === "video",
-				});
+				// Saved in the app: copy that (works even when Grindr no
+				// longer serves it). Otherwise download it from Grindr.
+				if (receivedArchive.isArchived(item.id) || item.rawUrl === "")
+					await saveItemToDevice(item);
+				else
+					await saveUrlToDevice({
+						rawUrl: item.rawUrl,
+						baseName: `${prefix}-${i + 1}`,
+						isVideo: item.kind === "video",
+					});
 			} catch (error) {
 				failed += 1;
 				console.error("[received] save failed", error);

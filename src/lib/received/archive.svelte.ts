@@ -478,6 +478,25 @@ class ReceivedArchive {
 		await this.#applyGalleryVisibility();
 	}
 
+	/**
+	 * Copy a saved item from the app's own store into the phone's gallery
+	 * now (the download button). Works when Grindr no longer serves it.
+	 * Returns false when there is no stored copy to use.
+	 */
+	async copyToGallery(id: string): Promise<boolean> {
+		const entry = this.#entries[id];
+		if (!entry || !this.#native || !this.#stored.has(entry.fileName))
+			return false;
+		await invoke("archive_store_to_gallery", {
+			fileName: entry.fileName,
+			baseName: this.galleryBase(entry),
+			isVideo: entry.kind === "video",
+			contentType: entry.contentType || null,
+		});
+		this.#galleryDone.add(id);
+		return true;
+	}
+
 	#queueGallery(id: string): void {
 		if (!this.#native || this.#galleryDone.has(id)) return;
 		if (this.#galleryQueue.includes(id)) return;

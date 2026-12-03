@@ -111,6 +111,8 @@ export type ReceivedKinds = {
 	hasDirect: boolean;
 	/** When the newest photo/video/album was sent in the chat (0 = none). */
 	mediaAt: number;
+	/** Both of you wrote in the chat (a real back-and-forth). */
+	mutual: boolean;
 };
 
 const ALBUM_TYPES = new Set(["Album", "ExpiringAlbum", "ExpiringAlbumV2"]);
@@ -138,8 +140,15 @@ export async function detectReceivedMedia({
 	let hasAlbum = false;
 	let hasDirect = false;
 	let mediaAt = 0;
+	let weWrote = false;
+	let theyWrote = false;
 	for (const message of page.messages) {
-		if (message.senderId === ourProfileId || message.unsent) continue;
+		if (message.unsent) continue;
+		if (message.senderId === ourProfileId) {
+			weWrote = true;
+			continue;
+		}
+		theyWrote = true;
 		const body = message.body as {
 			url?: unknown;
 			isViewable?: unknown;
@@ -152,7 +161,51 @@ export async function detectReceivedMedia({
 		} else continue;
 		mediaAt = Math.max(mediaAt, message.timestamp);
 	}
-	return { hasAlbum, hasDirect, mediaAt };
+	return { hasAlbum, hasDirect, mediaAt, mutual: weWrote && theyWrote };
+}
+
+/**
+ * Save every photo currently on this person's profile that isn't saved yet.
+ * Photos they later take off their profile stay saved (nothing here deletes);
+ * only crossing them out removes them. Throws if the profile can't be read.
+ */
+export async function saveProfilePhotos({
+	conversationId,
+	profileId,
+}: {
+	conversationId: string;
+	profileId: number;
+}): Promise<number> {
+	const profile = await getProfile(profileId);
+	const missing = profile.medias
+		.map((media) => profilePhotoItem(conversationId, profileId, media.mediaHash))
+		.filter((item) => !receivedArchive.isArchived(item.id));
+	if (missing.length === 0) return 0;
+	return receivedArchive.saveMany(missing.map(archivableFromItem));
+}
+
+function profilePhotoItem(
+	conversationId: string,
+	profileId: number,
+	mediaHash: string,
+): ReceivedItem {
+	const raw = `https://cdns.grindr.com/images/profile/1024x1024/${mediaHash}`;
+	const proxied = proxyMediaUrl(raw, { as: "image" }) ?? raw;
+	return {
+		id: `profile:${profileId}:${mediaHash}`,
+		conversationId,
+		profileId,
+		kind: "image",
+		url: proxied,
+		rawUrl: raw,
+		thumbUrl: proxied,
+		contentType: "image/jpeg",
+		albumId: null,
+		name: null,
+		timestamp: 0,
+		available: true,
+		source: "profile",
+	};
 }
 
 async function profilePhotoItems(
@@ -161,25 +214,9 @@ async function profilePhotoItems(
 ): Promise<ReceivedItem[]> {
 	try {
 		const profile = await getProfile(profileId);
-		return profile.medias.map((media): ReceivedItem => {
-			const raw = `https://cdns.grindr.com/images/profile/1024x1024/${media.mediaHash}`;
-			const proxied = proxyMediaUrl(raw, { as: "image" }) ?? raw;
-			return {
-				id: `profile:${profileId}:${media.mediaHash}`,
-				conversationId,
-				profileId,
-				kind: "image",
-				url: proxied,
-				rawUrl: raw,
-				thumbUrl: proxied,
-				contentType: "image/jpeg",
-				albumId: null,
-				name: null,
-				timestamp: 0,
-				available: true,
-				source: "profile",
-			};
-		});
+		return profile.medias.map((media) =>
+			profilePhotoItem(conversationId, profileId, media.mediaHash),
+		);
 	} catch (error) {
 		console.error("[received-media] profile photos failed", error);
 		return [];
