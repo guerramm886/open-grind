@@ -97,8 +97,8 @@
 <h2>Privacidad</h2>
 <PreferenceSwitchSetting
 	preference="invisible"
-	title="Modo invisible"
-	description="Ves chats, Recibidos y álbumes sin aparecer online: no se carga la cuadrícula ni se revisan los taps."
+	title="Abrir siempre en modo invisible"
+	description="Cada vez que abrís la app ves chats, Recibidos y álbumes sin aparecer online: no se carga la cuadrícula ni se revisan los taps. Para usar la cuadrícula tocá el botón que aparece en ella; quedás online hasta que cierres la app."
 />
 <PreferenceSwitchSetting
 	preference="stayOnline"

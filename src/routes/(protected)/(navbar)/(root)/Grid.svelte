@@ -2,11 +2,7 @@
 	import { onMount, untrack } from "svelte";
 
 	import { showErrorToast } from "$lib/api/error-toast";
-	import {
-		preferencesLoaded,
-		preferencesSnapshot,
-		setPreferences,
-	} from "$lib/app-data/preferences.svelte";
+	import { goOnlineUntilClosed, invisibleNow } from "$lib/presence/presence-gate";
 	import {
 		type DrawerMedia,
 		getAllDrawerMedia,
@@ -288,11 +284,11 @@
 	$effect(() => gridState.attachView());
 
 	// Modo invisible: the grid stays empty on purpose (see getGrid).
-	const invisible = $derived(
-		preferencesLoaded() && preferencesSnapshot().invisible,
-	);
-	async function leaveInvisible() {
-		await setPreferences({ invisible: false });
+	// Every start of the app is invisible; the button is online only until
+	// the app is closed.
+	const invisible = $derived(invisibleNow());
+	function leaveInvisible() {
+		goOnlineUntilClosed();
 		void gridState.refresh();
 	}
 
@@ -481,14 +477,14 @@
 				<p>
 					<span class="font-semibold">Modo invisible.</span> No se carga la gente
 					cercana para que no aparezcas online. Chats, Recibidos y álbumes
-					andan igual.
+					andan igual. Cada vez que abrís la app vuelve a estar invisible.
 				</p>
 				<button
 					type="button"
 					class="self-start rounded-full bg-primary px-3 py-1 text-primary-foreground"
-					onclick={() => void leaveInvisible()}
+					onclick={leaveInvisible}
 				>
-					Salir del modo invisible (te pone online)
+					Usar la cuadrícula (te pone online hasta que cierres la app)
 				</button>
 			</div>
 		{/if}

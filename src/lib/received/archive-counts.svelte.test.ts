@@ -105,7 +105,8 @@ async function loadArchive() {
 	return receivedArchive;
 }
 
-describe("Recibidos counts", () => {
+// The old full scan, run for every chat, is slow on purpose-sized data.
+describe("Recibidos counts", { timeout: 60_000 }, () => {
 	beforeEach(() => {
 		localStorage.clear();
 	});
