@@ -2,7 +2,10 @@
 	import { onMount, untrack } from "svelte";
 
 	import { showErrorToast } from "$lib/api/error-toast";
-	import { goOnlineUntilClosed, invisibleNow } from "$lib/presence/presence-gate";
+	import {
+		goOnlineUntilClosed,
+		invisibleNow,
+	} from "$lib/presence/presence-gate";
 	import {
 		type DrawerMedia,
 		getAllDrawerMedia,
@@ -54,14 +57,19 @@
 				(album) => album.isShareable,
 			);
 		} catch (error) {
-			showErrorToast({ label: "No se pudieron cargar tus álbumes", error });
+			showErrorToast({
+				label: "No se pudieron cargar tus álbumes",
+				error,
+			});
 			albumsOpen = false;
 		}
 	}
 	// Everyone the grid shows right now (with its filters applied).
 	const allShownSelected = $derived(
 		gridState.profiles.length > 0 &&
-			gridState.profiles.every((profile) => selected.includes(profile.id)),
+			gridState.profiles.every((profile) =>
+				selected.includes(profile.id),
+			),
 	);
 	function toggleSelectAll() {
 		selected = allShownSelected
@@ -214,7 +222,8 @@
 		const onKey = (event: KeyboardEvent) => {
 			if (event.defaultPrevented || event.altKey || event.metaKey) return;
 			const target = event.target as HTMLElement | null;
-			if (target?.closest("input, textarea, [contenteditable='true']")) return;
+			if (target?.closest("input, textarea, [contenteditable='true']"))
+				return;
 			if (document.querySelector(".pswp--open, [role='dialog']")) return;
 			if (event.key === "+" || event.key === "=") stepColumns(-1);
 			else if (event.key === "-") stepColumns(1);
@@ -421,7 +430,9 @@
 									? "border-primary bg-primary/20"
 									: "border-border bg-secondary",
 							]}
-							aria-pressed={selectedAlbums.includes(album.albumId)}
+							aria-pressed={selectedAlbums.includes(
+								album.albumId,
+							)}
 							disabled={sending || pendingMessages.length > 0}
 							onclick={() =>
 								(selectedAlbums = selectedAlbums.includes(
@@ -431,8 +442,8 @@
 											(id) => id !== album.albumId,
 										)
 									: [...selectedAlbums, album.albumId])}
-							>{albumDisplayName(album.albumName)} · {album.content
-								.length}</button
+							>{albumDisplayName(album.albumName)} · {album
+								.content.length}</button
 						>
 					{/each}
 				</div>
@@ -475,9 +486,10 @@
 				class="flex w-full flex-col gap-2 rounded-xl border border-primary/40 bg-primary/10 p-3 text-sm"
 			>
 				<p>
-					<span class="font-semibold">Modo invisible.</span> No se carga la gente
-					cercana para que no aparezcas online. Chats, Recibidos y álbumes
-					andan igual. Cada vez que abrís la app vuelve a estar invisible.
+					<span class="font-semibold">Modo invisible.</span> No se carga
+					la gente cercana para que no aparezcas online. Chats, Recibidos
+					y álbumes andan igual. Cada vez que abrís la app vuelve a estar
+					invisible.
 				</p>
 				<button
 					type="button"

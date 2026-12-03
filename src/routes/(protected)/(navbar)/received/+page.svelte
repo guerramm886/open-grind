@@ -18,12 +18,34 @@
 	import { archiveFavoriteAlbums } from "$lib/received/favorite-albums";
 	import { observeIntersection } from "$lib/util/observe-intersection";
 	import { topChrome } from "$lib/util/screen-chrome.svelte";
-	import { getReceivedPeople } from "./received-people.svelte";
+	import { getReceivedPeople, normalize } from "./received-people.svelte";
 
 	let { data }: import("./$types").PageProps = $props();
 
 	const people = untrack(() => getReceivedPeople(data.ourProfileId));
-	const shown = $derived(people.visible);
+	// Everyone the filters show. Their tiles stay built (just hidden) while
+	// searching, so typing or clearing the search doesn't rebuild hundreds of
+	// tiles: only the people matching the name get tiles of their own.
+	const all = $derived(people.visibleUnsearched);
+	const query = $derived(normalize(people.search.trim()));
+	const shown = $derived(
+		query === ""
+			? all
+			: all.filter((p) => normalize(p.name).includes(query)),
+	);
+
+	// What's typed, applied a moment after the last key.
+	let typed = $state(untrack(() => people.search));
+	$effect(() => {
+		const text = typed;
+		if (text === untrack(() => people.search)) return;
+		const timer = setTimeout(() => (people.search = text), 200);
+		return () => clearTimeout(timer);
+	});
+	function clearSearch() {
+		typed = "";
+		people.search = "";
+	}
 
 	// Opening Recibidos also copies what favorites shared in their albums.
 	$effect(() => {
@@ -39,7 +61,7 @@
 	async function toggleSearch() {
 		if (searchOpen) {
 			searchOpen = false;
-			people.search = "";
+			clearSearch();
 			return;
 		}
 		searchOpen = true;
@@ -51,7 +73,7 @@
 	// locally-saved received photo as the tile instead of the grey placeholder.
 	let fallbackPhotos = $state<Record<string, string>>({});
 	$effect(() => {
-		const needing = shown.filter(
+		const needing = all.filter(
 			(person) =>
 				person.mediaHash === null &&
 				receivedArchive
@@ -148,19 +170,19 @@
 		<div class="relative">
 			<input
 				bind:this={searchInput}
-				bind:value={people.search}
+				bind:value={typed}
 				type="search"
 				placeholder="Buscar por nombre…"
 				autocomplete="off"
 				class="w-full rounded-full border bg-background py-1.5 ps-3 pe-9 text-base"
 			/>
-			{#if people.search !== ""}
+			{#if typed !== ""}
 				<button
 					type="button"
 					aria-label="Borrar búsqueda"
 					class="absolute inset-y-0 right-1 flex w-8 items-center justify-center text-muted-foreground"
 					onclick={() => {
-						people.search = "";
+						clearSearch();
 						searchInput?.focus();
 					}}
 				>
@@ -256,7 +278,9 @@
 			}}
 			onclick={() => (people.inApiOnly = !people.inApiOnly)}
 		>
-			<span class="size-2.5 rounded-full bg-[radial-gradient(circle_at_35%_35%,#fffbe6,#fde047_40%,#eab308)] shadow-[0_0_5px_2px_rgba(253,224,71,0.95),0_0_14px_6px_rgba(250,204,21,0.5)]"></span>
+			<span
+				class="size-2.5 rounded-full bg-[radial-gradient(circle_at_35%_35%,#fffbe6,#fde047_40%,#eab308)] shadow-[0_0_5px_2px_rgba(253,224,71,0.95),0_0_14px_6px_rgba(250,204,21,0.5)]"
+			></span>
 			En Grindr
 		</Button>
 		<Button variant="secondary" size="sm" href="/received/albums">
@@ -287,7 +311,7 @@
 <main class="screen-nav-host">
 	<div class="pull-scroller" bind:this={scrollerEl}>
 		<div
-			class="@container/photo-grid mx-auto min-h-overscrollable mt-14 flex w-full max-w-120 lg:max-w-400 flex-col gap-3 px-4 pt-header-clear-16 pb-nav-clear"
+			class="@container/photo-grid mx-auto min-h-overscrollable mt-14 flex w-full max-w-120 flex-col gap-3 px-4 pt-header-clear-16 pb-nav-clear lg:max-w-400"
 		>
 			{#if people.scanning && shown.length === 0}
 				<div class="photo-grid">
@@ -313,76 +337,20 @@
 						? "Nadie coincide con la búsqueda o el filtro."
 						: "Todavía nadie te envió fotos, videos ni álbumes."}
 				</p>
-			{:else}
+			{:else if query !== ""}
 				<div class="photo-grid">
 					{#each shown as person (person.conversationId)}
-						{@const saved = receivedArchive.archivedCount(
-							person.conversationId,
-						)}
-						<ProfileMiniCard
-							mediaHash={person.mediaHash}
-							imageSrc={fallbackPhotos[person.conversationId] ??
-								null}
-							displayName={person.name}
-							age={people.ages[person.profileId] ?? null}
-							distance={person.distance}
-							isFavorite={person.favorite}
-							href="/received/{person.conversationId}"
-						>
-							{#snippet overlay()}
-								{#if saved > 0}
-									<div
-										class="absolute right-1.5 bottom-1.5 z-1 flex items-center gap-0.5 rounded-full bg-black/75 px-1.5 py-0.5 text-2xs font-semibold text-white"
-										title="{saved} guardados"
-									>
-										<ImagesIcon
-											weight="bold"
-											class="size-3"
-										/>
-										{saved}
-									</div>
-								{/if}
-								{#if person.albumInApi}
-									<!-- Its own corner spot, clear of the name
-									pill, the distance and the favorite star. -->
-									<span
-										class="absolute top-7 right-2 z-2 size-2.5 animate-pulse rounded-full bg-[radial-gradient(circle_at_35%_35%,#fffbe6,#fde047_40%,#eab308)] shadow-[0_0_5px_2px_rgba(253,224,71,0.95),0_0_14px_6px_rgba(250,204,21,0.5)]"
-										title="Tiene un álbum guardado en Grindr"
-									></span>
-								{/if}
-								{#if person.hasAlbum || person.hasDirect}
-									<div
-										class="absolute bottom-1.5 left-1.5 z-1 flex items-center gap-1"
-									>
-										{#if person.hasAlbum}
-											<span
-												class="flex size-5 items-center justify-center rounded-full bg-black/70 text-white"
-												title="Te mandó un álbum"
-											>
-												<ImagesSquareIcon
-													weight="fill"
-													class="size-3"
-												/>
-											</span>
-										{/if}
-										{#if person.hasDirect}
-											<span
-												class="flex size-5 items-center justify-center rounded-full bg-black/70 text-white"
-												title="Te mandó fotos/videos"
-											>
-												<ImageIcon
-													weight="fill"
-													class="size-3"
-												/>
-											</span>
-										{/if}
-									</div>
-								{/if}
-							{/snippet}
-						</ProfileMiniCard>
+						{@render tile(person)}
 					{/each}
 				</div>
-				{#if people.hasMore}
+			{/if}
+			{#if all.length > 0}
+				<div class={["photo-grid", { hidden: query !== "" }]}>
+					{#each all as person (person.conversationId)}
+						{@render tile(person)}
+					{/each}
+				</div>
+				{#if people.hasMore && query === ""}
 					<div
 						class="h-0"
 						use:observeIntersection={{
@@ -395,3 +363,58 @@
 		</div>
 	</div>
 </main>
+
+{#snippet tile(person: (typeof all)[number])}
+	{@const saved = receivedArchive.archivedCount(person.conversationId)}
+	<ProfileMiniCard
+		mediaHash={person.mediaHash}
+		imageSrc={fallbackPhotos[person.conversationId] ?? null}
+		displayName={person.name}
+		age={people.ages[person.profileId] ?? null}
+		distance={person.distance}
+		isFavorite={person.favorite}
+		href="/received/{person.conversationId}"
+	>
+		{#snippet overlay()}
+			{#if saved > 0}
+				<div
+					class="absolute right-1.5 bottom-1.5 z-1 flex items-center gap-0.5 rounded-full bg-black/75 px-1.5 py-0.5 text-2xs font-semibold text-white"
+					title="{saved} guardados"
+				>
+					<ImagesIcon weight="bold" class="size-3" />
+					{saved}
+				</div>
+			{/if}
+			{#if person.albumInApi}
+				<!-- Its own corner spot, clear of the name
+									pill, the distance and the favorite star. -->
+				<span
+					class="absolute top-7 right-2 z-2 size-2.5 animate-pulse rounded-full bg-[radial-gradient(circle_at_35%_35%,#fffbe6,#fde047_40%,#eab308)] shadow-[0_0_5px_2px_rgba(253,224,71,0.95),0_0_14px_6px_rgba(250,204,21,0.5)]"
+					title="Tiene un álbum guardado en Grindr"
+				></span>
+			{/if}
+			{#if person.hasAlbum || person.hasDirect}
+				<div
+					class="absolute bottom-1.5 left-1.5 z-1 flex items-center gap-1"
+				>
+					{#if person.hasAlbum}
+						<span
+							class="flex size-5 items-center justify-center rounded-full bg-black/70 text-white"
+							title="Te mandó un álbum"
+						>
+							<ImagesSquareIcon weight="fill" class="size-3" />
+						</span>
+					{/if}
+					{#if person.hasDirect}
+						<span
+							class="flex size-5 items-center justify-center rounded-full bg-black/70 text-white"
+							title="Te mandó fotos/videos"
+						>
+							<ImageIcon weight="fill" class="size-3" />
+						</span>
+					{/if}
+				</div>
+			{/if}
+		{/snippet}
+	</ProfileMiniCard>
+{/snippet}

@@ -37,7 +37,7 @@ export type Person = {
 	mediaAt: number;
 };
 
-function normalize(text: string): string {
+export function normalize(text: string): string {
 	return text
 		.normalize("NFD")
 		.replace(/[\u0300-\u036f]/g, "")
@@ -607,7 +607,17 @@ export class ReceivedPeople {
 			.finally(() => this.#ageInFlight.delete(profileId));
 	}
 
+	/** Everyone shown, with the name search applied. */
 	get visible(): Person[] {
+		const query = normalize(this.search.trim());
+		const list = this.visibleUnsearched;
+		return query === ""
+			? list
+			: list.filter((p) => normalize(p.name).includes(query));
+	}
+
+	/** Everyone shown by the filters and sort, before the name search. */
+	get visibleUnsearched(): Person[] {
 		// Crossed-out people are hidden everywhere, like a block; so are people
 		// confirmed to have no available content.
 		// One tile per conversation: the grid is keyed by it, and a repeated
@@ -646,9 +656,6 @@ export class ReceivedPeople {
 				mediaAt: saved.lastSentAt || (saved.lastActivity ?? 0),
 			});
 		}
-		const query = normalize(this.search.trim());
-		if (query !== "")
-			list = list.filter((p) => normalize(p.name).includes(query));
 		if (this.favoritesOnly) list = list.filter((p) => p.favorite);
 		if (this.inApiOnly) list = list.filter((p) => p.albumInApi);
 		if (this.onlineOnly) {

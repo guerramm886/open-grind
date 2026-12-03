@@ -8,7 +8,9 @@ import { onlineSession } from "./online-session.svelte";
 
 export function staysOnline(): boolean {
 	return (
-		preferencesLoaded() && preferencesSnapshot().stayOnline && !invisibleNow()
+		preferencesLoaded() &&
+		preferencesSnapshot().stayOnline &&
+		!invisibleNow()
 	);
 }
 
@@ -32,7 +34,9 @@ export async function isInvisible(): Promise<boolean> {
 /** Same, right now (false until the preferences are loaded). */
 export function invisibleNow(): boolean {
 	return (
-		preferencesLoaded() && preferencesSnapshot().invisible && !onlineSession.on
+		preferencesLoaded() &&
+		preferencesSnapshot().invisible &&
+		!onlineSession.on
 	);
 }
 
