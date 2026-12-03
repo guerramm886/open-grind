@@ -13,16 +13,17 @@ describe("formatTimeRelativeCustom", () => {
 	it("formats recent and older timestamps relative to now", () => {
 		vi.setSystemTime(new Date("2026-06-10T12:00:00Z"));
 
-		expect(formatTimeRelativeCustom(Date.now() - 30_000)).toBe("Just now");
-		expect(formatTimeRelativeCustom(Date.now() - 2 * 60_000)).toBe(
-			"2 mins",
-		);
+		expect(formatTimeRelativeCustom(Date.now() - 30_000)).toBe("Ahora");
+		expect(formatTimeRelativeCustom(Date.now() - 2 * 60_000)).toBe("2 min");
 		expect(formatTimeRelativeCustom(Date.now() - 2 * 60 * 60_000)).toBe(
-			"2 hrs",
+			"2 h",
 		);
 		expect(formatTimeRelativeCustom(Date.now() - 25 * 60 * 60_000)).toBe(
-			"Yesterday",
+			"Ayer",
 		);
+		expect(
+			formatTimeRelativeCustom(Date.now() - 3 * 24 * 60 * 60_000),
+		).toBe("Domingo");
 	});
 
 	it("returns an empty label for negative timestamps", () => {

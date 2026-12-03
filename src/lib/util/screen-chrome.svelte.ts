@@ -86,6 +86,18 @@ export const bottomChromeClearance = bottom.clearance;
 export const topBlurBarClearance = top.blurBarClearance;
 export const bottomBlurBarClearance = bottom.blurBarClearance;
 
+/**
+ * For content under a fixed header laid out with `mt-14 pt-header-clear-16`:
+ * when the header grows (filter chips wrapping to more rows), push the
+ * content down so the first row isn't hidden under it.
+ */
+export function headerClearStyle(): string | undefined {
+	const clearance = top.clearance();
+	if (clearance <= 0) return undefined;
+	// 3.5rem is the content's mt-14; 0.5rem of air below the header.
+	return `padding-top: max(calc(4rem + var(--bar-content-gap)), calc(${Math.ceil(clearance)}px - 3.5rem + 0.5rem))`;
+}
+
 export function remeasureScreenChrome(): void {
 	top.remeasure();
 	bottom.remeasure();

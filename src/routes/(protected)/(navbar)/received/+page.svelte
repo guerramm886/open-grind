@@ -17,7 +17,10 @@
 	import { receivedArchive } from "$lib/received/archive.svelte";
 	import { archiveFavoriteAlbums } from "$lib/received/favorite-albums";
 	import { observeIntersection } from "$lib/util/observe-intersection";
-	import { topChrome } from "$lib/util/screen-chrome.svelte";
+	import {
+		headerClearStyle,
+		topChrome,
+	} from "$lib/util/screen-chrome.svelte";
 	import { getReceivedPeople, normalize } from "./received-people.svelte";
 
 	let { data }: import("./$types").PageProps = $props();
@@ -33,6 +36,17 @@
 			? all
 			: all.filter((p) => normalize(p.name).includes(query)),
 	);
+
+	// Build the first screens of tiles right away and the rest a moment
+	// later, a batch per frame, so Recibidos opens at once even with
+	// hundreds of people (building them all in one go took over a second).
+	let built = $state(36);
+	const allBuilt = $derived(all.slice(0, built));
+	$effect(() => {
+		if (built >= all.length) return;
+		const frame = requestAnimationFrame(() => (built += 72));
+		return () => cancelAnimationFrame(frame);
+	});
 
 	// What's typed, applied a moment after the last key.
 	let typed = $state(untrack(() => people.search));
@@ -108,6 +122,8 @@
 		restore: (top: number) => {
 			const el = scrollerEl;
 			if (!el) return;
+			// Coming back: build every tile now, so the old spot exists.
+			built = Number.MAX_SAFE_INTEGER;
 			// Wait a frame so the (cached) list has laid out, or the assigned
 			// scrollTop would clamp to 0 against a not-yet-tall container.
 			requestAnimationFrame(() => {
@@ -312,6 +328,7 @@
 	<div class="pull-scroller" bind:this={scrollerEl}>
 		<div
 			class="@container/photo-grid mx-auto min-h-overscrollable mt-14 flex w-full max-w-120 flex-col gap-3 px-4 pt-header-clear-16 pb-nav-clear lg:max-w-400"
+			style={headerClearStyle()}
 		>
 			{#if people.scanning && shown.length === 0}
 				<div class="photo-grid">
@@ -346,11 +363,11 @@
 			{/if}
 			{#if all.length > 0}
 				<div class={["photo-grid", { hidden: query !== "" }]}>
-					{#each all as person (person.conversationId)}
+					{#each allBuilt as person (person.conversationId)}
 						{@render tile(person)}
 					{/each}
 				</div>
-				{#if people.hasMore && query === ""}
+				{#if people.hasMore && query === "" && built >= all.length}
 					<div
 						class="h-0"
 						use:observeIntersection={{

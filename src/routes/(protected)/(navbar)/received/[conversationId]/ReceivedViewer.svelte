@@ -76,7 +76,8 @@
 		setZoom(zoom * (event.deltaY < 0 ? 1.15 : 1 / 1.15));
 	}
 	function onPointerDown(event: PointerEvent) {
-		if (!onPc || event.pointerType !== "mouse" || event.button !== 0) return;
+		if (!onPc || event.pointerType !== "mouse" || event.button !== 0)
+			return;
 		panFrom = { x: event.clientX, y: event.clientY, panX, panY };
 		panned = false;
 	}
@@ -96,7 +97,11 @@
 		const dy = event.clientY - panFrom.y;
 		panFrom = null;
 		// Not zoomed: a sideways drag is a swipe to the next/previous photo.
-		if (!zoomed && Math.abs(dx) >= 80 && Math.abs(dx) >= Math.abs(dy) * 1.3) {
+		if (
+			!zoomed &&
+			Math.abs(dx) >= 80 &&
+			Math.abs(dx) >= Math.abs(dy) * 1.3
+		) {
 			swipedAway = true;
 			go(dx < 0 ? 1 : -1);
 		}
@@ -180,7 +185,8 @@
 
 <div
 	class={[
-		"fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-black/95",
+		// Above the bottom bar (z-50), so the photo really is full screen.
+		"fixed inset-0 z-[60] flex items-center justify-center overflow-hidden bg-black/95",
 		{ "cursor-grab": zoomed },
 	]}
 	role="dialog"

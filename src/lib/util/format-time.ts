@@ -1,4 +1,5 @@
 import { format } from "date-fns";
+import { es } from "date-fns/locale";
 
 export function formatMediaDuration(seconds: number) {
 	const total =
@@ -13,14 +14,16 @@ export function formatMediaDuration(seconds: number) {
 export function formatTimeRelativeCustom(date: number) {
 	if (date < 0) return "";
 	const diff = Date.now() - date;
-	if (diff < 60 * 1000) return "Just now";
+	if (diff < 60 * 1000) return "Ahora";
 	else if (diff < 60 * 60 * 1000) {
 		const mins = Math.floor(diff / (60 * 1000));
-		return `${mins} min` + (mins > 1 ? "s" : "");
+		return `${mins} min`;
 	} else if (diff < 24 * 60 * 60 * 1000) {
 		const hrs = Math.floor(diff / (60 * 60 * 1000));
-		return `${hrs} hr` + (hrs > 1 ? "s" : "");
-	} else if (diff < 2 * 24 * 60 * 60 * 1000) return `Yesterday`;
-	else if (diff < 7 * 24 * 60 * 60 * 1000) return format(date, "EEEE");
-	else return format(date, "MMM d");
+		return `${hrs} h`;
+	} else if (diff < 2 * 24 * 60 * 60 * 1000) return "Ayer";
+	else if (diff < 7 * 24 * 60 * 60 * 1000) {
+		const day = format(date, "EEEE", { locale: es });
+		return day.charAt(0).toUpperCase() + day.slice(1);
+	} else return format(date, "d MMM", { locale: es });
 }

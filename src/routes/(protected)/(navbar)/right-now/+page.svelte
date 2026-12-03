@@ -27,7 +27,10 @@
 	import { swipeDecisions } from "$lib/grid/swipe-decisions.svelte";
 	import { SexualPosition } from "$lib/model/users/profiles";
 	import { proxyMediaUrl } from "$lib/util/media";
-	import { topChrome } from "$lib/util/screen-chrome.svelte";
+	import {
+		headerClearStyle,
+		topChrome,
+	} from "$lib/util/screen-chrome.svelte";
 
 	let posts = $state<RightNowPost[]>([]);
 	let loading = $state(true);
@@ -188,7 +191,10 @@
 			else await removeFavoriteUser({ profileId: post.profileId });
 		} catch (err) {
 			favorites = { ...favorites, [post.profileId]: !next };
-			showErrorToast({ label: "No se pudo cambiar el favorito", error: err });
+			showErrorToast({
+				label: "No se pudo cambiar el favorito",
+				error: err,
+			});
 		}
 	}
 	// The feed doesn't say who is already a favorite, so ask each profile once
@@ -267,7 +273,8 @@
 				class={[
 					"px-3 py-1 text-xs font-medium transition-colors",
 					{
-						"bg-primary text-primary-foreground": sort === "DISTANCE",
+						"bg-primary text-primary-foreground":
+							sort === "DISTANCE",
 						"text-muted-foreground": sort !== "DISTANCE",
 					},
 				]}
@@ -300,7 +307,11 @@
 			class={hosting !== "any" ? LIT : ""}
 			onclick={() =>
 				(hosting =
-					hosting === "any" ? "yes" : hosting === "yes" ? "no" : "any")}
+					hosting === "any"
+						? "yes"
+						: hosting === "yes"
+							? "no"
+							: "any")}
 		>
 			<HouseIcon weight="fill" class="size-3.5" />
 			{hosting === "no" ? "No hospedan" : "Hospedan"}
@@ -411,10 +422,13 @@
 <main class="screen-nav-host">
 	<div class="pull-scroller">
 		<div
-			class="@container/photo-grid mx-auto min-h-overscrollable mt-14 w-full max-w-120 lg:max-w-400 px-2 pt-header-clear-16 pb-nav-clear"
+			class="@container/photo-grid mx-auto min-h-overscrollable mt-14 w-full max-w-120 px-2 pt-header-clear-16 pb-nav-clear lg:max-w-400"
+			style={headerClearStyle()}
 		>
 			{#if loading && posts.length === 0}
-				<div class="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5 2xl:grid-cols-6">
+				<div
+					class="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5 2xl:grid-cols-6"
+				>
 					{#each Array(8)}
 						<Skeleton class="aspect-square rounded-lg" />
 					{/each}
@@ -431,7 +445,9 @@
 					No hay nadie en Right Now ahora con ese filtro.
 				</p>
 			{:else}
-				<div class="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5 2xl:grid-cols-6">
+				<div
+					class="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5 2xl:grid-cols-6"
+				>
 					{#each visible as post (post.profileId)}
 						{@const photo = photoOf(post)}
 						<div
@@ -463,7 +479,10 @@
 									class="absolute top-1.5 left-1.5 z-1 flex size-6 items-center justify-center rounded-full bg-black/70 text-white"
 									title="Bloqueado por Grindr"
 								>
-									<LockSimpleIcon weight="fill" class="size-3.5" />
+									<LockSimpleIcon
+										weight="fill"
+										class="size-3.5"
+									/>
 								</div>
 							{/if}
 
@@ -471,7 +490,9 @@
 							<div
 								class={[
 									"pointer-events-none absolute right-1.5 left-1.5 z-1 flex flex-col gap-0.5",
-									(receivedArchive.sentByProfile(post.profileId)?.count ?? 0) > 0
+									(receivedArchive.sentByProfile(
+										post.profileId,
+									)?.count ?? 0) > 0
 										? "bottom-6.5"
 										: "bottom-1.5",
 								]}
@@ -513,7 +534,9 @@
 									onclick={() => void toggleFavorite(post)}
 								>
 									<StarIcon
-										weight={isFavorite(post) ? "fill" : "bold"}
+										weight={isFavorite(post)
+											? "fill"
+											: "bold"}
 										class={[
 											"size-4",
 											isFavorite(post)
