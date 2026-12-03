@@ -311,7 +311,10 @@
 			untrack(() => gridState.dropIncluded());
 			return;
 		}
-		gridState.includeProfiles(gridState.showOnlyIds());
+		const ids = gridState.showOnlyIds();
+		// Not again every time a tile loads: only when the list of people
+		// changes (or the grid reloads).
+		untrack(() => gridState.includeProfiles(ids));
 	});
 
 	$effect(() => {

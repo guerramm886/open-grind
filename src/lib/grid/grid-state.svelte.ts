@@ -31,6 +31,7 @@ import {
 	type GridProfile,
 	patchCachedProfile,
 	type LazyGridProfile,
+	type RenderedGridProfile,
 	resolveLazyProfile,
 	resolveLazyProfiles,
 	setCachedProfile,
@@ -121,7 +122,8 @@ class GridState {
 
 	/** People a "Mostrar solo…" switch shows, even when not nearby. */
 	showOnlyIds(): number[] {
-		if (this.onlyUnansweredNoAlbum) return replyStatus.unansweredNoAlbumIds();
+		if (this.onlyUnansweredNoAlbum)
+			return replyStatus.unansweredNoAlbumIds();
 		if (this.onlyPhotosAlbum)
 			return replyStatus
 				.sharedAlbumIds()
@@ -157,7 +159,8 @@ class GridState {
 					!swipeDecisions.isNope(profile.id) &&
 					!(
 						this.hideSenders &&
-						(receivedArchive.sentByProfile(profile.id)?.count ?? 0) > 0
+						(receivedArchive.sentByProfile(profile.id)?.count ??
+							0) > 0
 					) &&
 					!(
 						this.hideUnanswered &&
@@ -169,7 +172,8 @@ class GridState {
 					) &&
 					(!this.onlyUnansweredNoAlbum ||
 						replyStatus.unansweredNoAlbum(profile.id)) &&
-					(!this.onlyPhotosAlbum || this.photosAndAlbum(profile.id)) &&
+					(!this.onlyPhotosAlbum ||
+						this.photosAndAlbum(profile.id)) &&
 					// Lazy items stay until they resolve; popularity is unknown
 					// until then.
 					(!this.popularOnly ||
@@ -459,10 +463,15 @@ class GridState {
 					(profile.distance !== null &&
 						profile.distance <= radiusMetres)) &&
 				profile.profilePhotosHashes?.[0]
-					? { id: profile.id, mediaHash: profile.profilePhotosHashes[0] }
+					? {
+							id: profile.id,
+							mediaHash: profile.profilePhotosHashes[0],
+						}
 					: null,
 			)
-			.filter((candidate): candidate is VisionCandidate => candidate !== null);
+			.filter(
+				(candidate): candidate is VisionCandidate => candidate !== null,
+			);
 		return visionQueue.enqueue({ query, candidates, thumbs });
 	}
 
@@ -502,6 +511,12 @@ class GridState {
 		this.items = this.items.filter((item) => !added.has(item.id));
 	}
 
+	/**
+	 * People brought in from afar, as last loaded this session, so turning a
+	 * "Mostrar solo…" filter on again shows them at once (then refreshes).
+	 */
+	#includedSeen = new Map<number, RenderedGridProfile>();
+
 	includeProfiles(ids: readonly number[]): void {
 		const have = new Set(this.items.map((item) => item.id));
 		const missing = ids.filter(
@@ -509,33 +524,43 @@ class GridState {
 		);
 		if (missing.length === 0) return;
 		for (const id of missing) this.#included.add(id);
-		const lazy = missing.map(
-			(id): LazyGridProfile => ({
+		const toLoad: LazyGridProfile[] = [];
+		const added = missing.map((id): GridProfile => {
+			const lazy: LazyGridProfile = {
 				type: "lazy",
 				id,
 				unread: null,
 				isVisiting: false,
-			}),
-		);
-		this.items = [...this.items, ...lazy];
-		void this.#fillIncluded(lazy);
+			};
+			const fresh = getCachedProfile(id);
+			if (fresh) return fresh;
+			toLoad.push(lazy);
+			return this.#includedSeen.get(id) ?? lazy;
+		});
+		this.items = [...this.items, ...added];
+		void this.#fillIncluded(toLoad);
 	}
 
-	// Load the people brought in from afar in a few batches, instead of one
-	// request per tile as each scrolls into view.
+	// Load the people brought in from afar in batches of 50, a few batches at
+	// a time, instead of one request per tile as each scrolls into view.
 	async #fillIncluded(lazy: LazyGridProfile[]): Promise<void> {
 		const generation = this.#generation.current;
-		for (let start = 0; start < lazy.length; start += 50) {
-			const chunk = lazy.slice(start, start + 50);
+		const chunks: LazyGridProfile[][] = [];
+		for (let start = 0; start < lazy.length; start += 50)
+			chunks.push(lazy.slice(start, start + 50));
+		const loadChunk = async (chunk: LazyGridProfile[]) => {
 			try {
 				const resolved = await resolveLazyProfiles(chunk);
 				if (this.#generation.isStale(generation)) return;
-				const byId = new Map(resolved.map((profile) => [profile.id, profile]));
+				const byId = new Map(
+					resolved.map((profile) => [profile.id, profile]),
+				);
 				let changed = false;
 				const next = this.items.map((item) => {
-					const found = item.type === "lazy" ? byId.get(item.id) : undefined;
+					const found = byId.get(item.id);
 					if (!found) return item;
 					setCachedProfile(found);
+					this.#includedSeen.set(found.id, found);
 					changed = true;
 					return found;
 				});
@@ -544,7 +569,13 @@ class GridState {
 				// The tiles still load one by one as before.
 				console.error("[grid] batch load failed", error);
 			}
-		}
+		};
+		await Promise.all(
+			Array.from({ length: 3 }, async () => {
+				for (let chunk = chunks.shift(); chunk; chunk = chunks.shift())
+					await loadChunk(chunk);
+			}),
+		);
 	}
 
 	async resolveProfile(id: number): Promise<void> {
