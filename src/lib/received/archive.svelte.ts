@@ -23,6 +23,23 @@ const GALLERY_VISIBLE_KEY = "gallery-visible-v1";
 /** Ids already copied to the gallery. Kept apart from the manifest so the
  *  copying doesn't rewrite (and re-render) the whole list once per file. */
 const GALLERY_DONE_KEY = "received-gallery-done-v1";
+/** Ids you saved to the visible gallery yourself (MediaStore copies). */
+const ASKED_COPIES_KEY = "received-gallery-asked-v1";
+
+function readAskedCopies(): Set<string> {
+	try {
+		const parsed: unknown = JSON.parse(
+			localStorage.getItem(ASKED_COPIES_KEY) ?? "[]",
+		);
+		return new Set(
+			Array.isArray(parsed)
+				? parsed.filter((id): id is string => typeof id === "string")
+				: [],
+		);
+	} catch {
+		return new Set();
+	}
+}
 /** Ids deleted on purpose on this device (not brought back by a sync). */
 const DELETED_KEY = "received-deleted-here-v1";
 const READ_CHUNK = 4 * 1024 * 1024;
@@ -487,6 +504,12 @@ class ReceivedArchive {
 		const entry = this.#entries[id];
 		if (!entry || !this.#native || !this.#stored.has(entry.fileName))
 			return false;
+		// Already put in the visible gallery (through MediaStore): a second
+		// "Guardar todo" doesn't duplicate it. Copies from 2.52/2.53 were
+		// written by path and not always seen by the gallery, so this list
+		// starts empty and they are saved once more.
+		const asked = readAskedCopies();
+		if (asked.has(id)) return true;
 		await invoke("archive_store_to_gallery", {
 			fileName: entry.fileName,
 			baseName: this.galleryBase(entry),
@@ -496,6 +519,12 @@ class ReceivedArchive {
 			// copies are hidden. The automatic copy still happens on its own.
 			visible: true,
 		});
+		asked.add(id);
+		try {
+			localStorage.setItem(ASKED_COPIES_KEY, JSON.stringify([...asked]));
+		} catch {
+			/* may be copied again next time */
+		}
 		return true;
 	}
 

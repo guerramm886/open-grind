@@ -229,6 +229,26 @@ pub async fn archive_store_to_gallery(
 			shown_root()
 		};
 		let folder = if asked { crate::gallery::SAVED_FOLDER } else { FOLDER };
+		// What you save on purpose goes through MediaStore first: a copy
+		// written by path was not always picked up by the gallery ("8
+		// guardados" and nothing to see). MediaStore registers it at once
+		// (videos land in Movies/Martins Grindr Guardadas).
+		if asked {
+			let bytes = fs::read(&source).map_err(text_error)?;
+			match crate::gallery::save(
+				&app,
+				&bytes,
+				folder,
+				&base,
+				content_type.as_deref(),
+				is_video,
+			) {
+				Ok(()) => return Ok(()),
+				Err(error) => {
+					tracing::warn!("[archive] saved copy via MediaStore failed: {error}");
+				}
+			}
+		}
 		let target_base = root.join(&base);
 		let direct = (|| -> io::Result<()> {
 			if hidden {
@@ -260,6 +280,8 @@ pub async fn archive_store_to_gallery(
 			// The MediaStore route always lands in the visible gallery; while
 			// hidden, better no copy than a visible one.
 			Err(error) if hidden => Err(format!("copia oculta: {error}")),
+			// Asked copies already tried MediaStore above.
+			Err(error) if asked => Err(format!("copia a la galería: {error}")),
 			Err(error) => {
 				tracing::warn!("[archive] gallery copy by path failed: {error}");
 				let bytes = fs::read(&source).map_err(text_error)?;
