@@ -492,10 +492,10 @@ class ReceivedArchive {
 			baseName: this.galleryBase(entry),
 			isVideo: entry.kind === "video",
 			contentType: entry.contentType || null,
-			// Asked for: visible even while the automatic copies are hidden.
+			// Asked for: its own visible folder, even while the automatic
+			// copies are hidden. The automatic copy still happens on its own.
 			visible: true,
 		});
-		this.#galleryDone.add(id);
 		return true;
 	}
 

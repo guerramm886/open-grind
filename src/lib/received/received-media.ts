@@ -172,16 +172,29 @@ export async function detectReceivedMedia({
 export async function saveProfilePhotos({
 	conversationId,
 	profileId,
+	name,
 }: {
 	conversationId: string;
 	profileId: number;
+	/** Their name, so Recibidos can label them (kept if unknown). */
+	name?: string | null;
 }): Promise<number> {
 	const profile = await getProfile(profileId);
+	const label = name || profile.displayName;
+	if (label)
+		receivedArchive.notePerson(conversationId, {
+			name: label,
+			mediaHash: profile.medias[0]?.mediaHash ?? null,
+		});
 	const missing = profile.medias
 		.map((media) => profilePhotoItem(conversationId, profileId, media.mediaHash))
 		.filter((item) => !receivedArchive.isArchived(item.id));
 	if (missing.length === 0) return 0;
-	return receivedArchive.saveMany(missing.map(archivableFromItem));
+	const saved = await receivedArchive.saveMany(missing.map(archivableFromItem));
+	// Some didn't save: say so, so the caller tries again soon.
+	if (saved < missing.length)
+		throw new Error(`No se pudieron guardar ${missing.length - saved} fotos`);
+	return saved;
 }
 
 function profilePhotoItem(

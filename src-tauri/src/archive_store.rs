@@ -217,9 +217,19 @@ pub async fn archive_store_to_gallery(
 	tauri::async_runtime::spawn_blocking(move || {
 		let source = path_of(&app, &file_name)?;
 		let (ext, _mime) = crate::gallery::ext_and_mime(content_type.as_deref(), is_video);
-		// A copy the user asked for (download / save all) is always visible.
-		let hidden = visible != Some(true) && GALLERY_HIDDEN.load(Ordering::SeqCst);
-		let target_base = if hidden { hidden_root() } else { shown_root() }.join(&base);
+		// A copy the user asked for (download / save all) goes to its own
+		// always-visible folder, which hiding the automatic copies never moves.
+		let asked = visible == Some(true);
+		let hidden = !asked && GALLERY_HIDDEN.load(Ordering::SeqCst);
+		let root = if asked {
+			saved_root()
+		} else if hidden {
+			hidden_root()
+		} else {
+			shown_root()
+		};
+		let folder = if asked { crate::gallery::SAVED_FOLDER } else { FOLDER };
+		let target_base = root.join(&base);
 		let direct = (|| -> io::Result<()> {
 			if hidden {
 				mark_hidden()?;
@@ -253,7 +263,7 @@ pub async fn archive_store_to_gallery(
 			Err(error) => {
 				tracing::warn!("[archive] gallery copy by path failed: {error}");
 				let bytes = fs::read(&source).map_err(text_error)?;
-				crate::gallery::save(&app, &bytes, &base, content_type.as_deref(), is_video)
+				crate::gallery::save(&app, &bytes, folder, &base, content_type.as_deref(), is_video)
 			}
 		}
 	})
@@ -263,6 +273,12 @@ pub async fn archive_store_to_gallery(
 
 const STORAGE_ROOT: &str = "/storage/emulated/0";
 const FOLDER: &str = "Martins Grindr";
+
+/// What you saved on purpose: Pictures/Martins Grindr Guardadas/<persona>.
+/// Never moved by showing or hiding the automatic copies.
+fn saved_root() -> PathBuf {
+	Path::new(STORAGE_ROOT).join("Pictures").join(crate::gallery::SAVED_FOLDER)
+}
 
 /// Where the copies live while shown: Pictures/Martins Grindr/<persona>.
 fn shown_root() -> PathBuf {

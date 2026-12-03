@@ -31,8 +31,14 @@ pub async fn save_media_to_gallery(
 ) -> Result<(), String> {
 	let (bytes, content_type) =
 		crate::media::fetch_media_bytes(&app, &url, is_video).await?;
-	save(&app, &bytes, &base_name, content_type.as_deref(), is_video)
+	// Saved on purpose: its own folder, never moved by hiding the copies.
+	save(&app, &bytes, SAVED_FOLDER, &base_name, content_type.as_deref(), is_video)
 }
+
+/// Folder (in Pictures, or Movies for videos Android keeps apart) for what
+/// you save on purpose. Hiding the automatic copies only moves
+/// "Martins Grindr", so these always stay in the gallery.
+pub(crate) const SAVED_FOLDER: &str = "Martins Grindr Guardadas";
 
 pub(crate) fn ext_and_mime(
 	content_type: Option<&str>,
@@ -61,6 +67,7 @@ pub(crate) fn ext_and_mime(
 pub(crate) fn save(
 	app: &tauri::AppHandle,
 	bytes: &[u8],
+	folder: &str,
 	base_name: &str,
 	content_type: Option<&str>,
 	is_video: bool,
@@ -72,7 +79,7 @@ pub(crate) fn save(
 	let storage = fs.public_storage();
 	// Ask once; modern Android grants MediaStore writes without a prompt.
 	let _ = storage.request_permission();
-	let relative = format!("Martins Grindr/{base_name}.{ext}");
+	let relative = format!("{folder}/{base_name}.{ext}");
 	let uri = if is_video || mime.starts_with("video/") {
 		storage.write_new(
 			None,
@@ -99,6 +106,7 @@ pub(crate) fn save(
 pub(crate) fn save(
 	_app: &tauri::AppHandle,
 	_bytes: &[u8],
+	_folder: &str,
 	_base_name: &str,
 	_content_type: Option<&str>,
 	_is_video: bool,

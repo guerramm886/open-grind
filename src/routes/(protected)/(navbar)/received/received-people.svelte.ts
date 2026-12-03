@@ -85,6 +85,15 @@ function writeRecord(key: string, value: Record<string, unknown>): void {
 	}
 }
 
+/** Whether this chat's person's profile photos are kept, read without
+ *  starting the Recibidos scan (for the profile screen). */
+export function profilePhotosKept(
+	ourProfileId: number,
+	conversationId: string,
+): boolean {
+	return conversationId in readRecord(`received-mutual-${ourProfileId}`);
+}
+
 /** A kept person's profile is looked at again at least this often. */
 const PROFILE_RECHECK_MS = 24 * 60 * 60_000;
 const PROFILE_PAUSE_MS = 1500;
@@ -137,7 +146,12 @@ export class ReceivedPeople {
 	// main photo seen then (a change means they edited their profile).
 	#profileChecks: Record<string, { at: number; hash: string | null }> = {};
 	readonly #profileChecksKey: string;
-	#profileQueue: { conversationId: string; profileId: number; hash: string | null }[] = [];
+	#profileQueue: {
+		conversationId: string;
+		profileId: number;
+		hash: string | null;
+		name?: string;
+	}[] = [];
 	// Main photo of each chat's person as the inbox last showed it.
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, not reactive
 	#hashSeen = new Map<string, string | null>();
@@ -651,6 +665,7 @@ export class ReceivedPeople {
 		conversationId: string;
 		profileId: number;
 		mediaHash: string | null;
+		name?: string;
 	}): void {
 		if (swipeDecisions.isNope(person.profileId)) return;
 		const last = this.#profileChecks[person.conversationId];
@@ -665,8 +680,32 @@ export class ReceivedPeople {
 			conversationId: person.conversationId,
 			profileId: person.profileId,
 			hash: person.mediaHash,
+			name: person.name,
 		});
 		if (!this.#profileRunning) void this.#drainProfiles();
+	}
+
+	/**
+	 * "Guardar todas sus fotos" on a profile: save every photo they show now
+	 * and keep saving the ones they add, like for a back-and-forth chat.
+	 * Returns how many were newly saved; throws if some couldn't be saved.
+	 */
+	async keepProfileNow(person: {
+		conversationId: string;
+		profileId: number;
+		name: string | null;
+	}): Promise<number> {
+		this.#noteMutual(person.conversationId, person.profileId);
+		const saved = await saveProfilePhotos(person);
+		this.#profileChecks = {
+			...this.#profileChecks,
+			[person.conversationId]: {
+				at: Date.now(),
+				hash: this.#hashSeen.get(person.conversationId) ?? null,
+			},
+		};
+		writeRecord(this.#profileChecksKey, this.#profileChecks);
+		return saved;
 	}
 
 	async #drainProfiles(): Promise<void> {
@@ -678,6 +717,7 @@ export class ReceivedPeople {
 					await saveProfilePhotos({
 						conversationId: job.conversationId,
 						profileId: job.profileId,
+						name: job.name,
 					});
 					this.#profileChecks = {
 						...this.#profileChecks,

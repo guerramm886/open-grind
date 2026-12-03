@@ -24,6 +24,7 @@
 	import ProfileBody from "../ProfileBody.svelte";
 	import ProfilePreview from "../ProfilePreview.svelte";
 	import ProfileTopNavBar from "../top-nav/ProfileTopNavBar.svelte";
+	import SaveProfilePhotosButton from "../SaveProfilePhotosButton.svelte";
 
 	let {
 		profileState,
@@ -125,6 +126,14 @@
 				{/if}
 				{#if profile || medias.length > 0}
 					<ImageCarousel {medias} />
+					{#if profile && !ourProfile}
+						<SaveProfilePhotosButton
+							ourProfileId={profileState.ourProfileId}
+							profileId={profile.profileId}
+							name={profile.displayName}
+							photoCount={profile.medias.length}
+						/>
+					{/if}
 				{:else}
 					<Skeleton class="aspect-3/4 h-auto max-h-photo w-full rounded-none" />
 				{/if}

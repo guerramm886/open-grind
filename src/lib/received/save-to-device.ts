@@ -12,7 +12,9 @@ import {
 import { proxyMediaUrl } from "$lib/util/media";
 
 /** The album folder the native command writes into (Pictures/ and Movies/). */
-export const GALLERY_FOLDER = "Martins Grindr";
+// What you save on purpose has its own folder: hiding the automatic copies
+// (which live in "Martins Grindr") never moves it out of the gallery.
+export const GALLERY_FOLDER = "Martins Grindr Guardadas";
 
 /** Saves a raw media URL to the gallery under `baseName` (extension chosen by
  *  the real content type on the native side). */
