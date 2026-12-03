@@ -13,6 +13,7 @@ export const EXTRA_FILTERS = [
 	"onlyPhotosAlbum",
 	"onlyTheyStarted",
 	"onlyWaiting",
+	"onlyTheyWroteLast",
 ] as const;
 export type ExtraFilter = (typeof EXTRA_FILTERS)[number];
 
@@ -21,6 +22,7 @@ export const SHOW_ONLY_FILTERS: readonly ExtraFilter[] = [
 	"onlyPhotosAlbum",
 	"onlyTheyStarted",
 	"onlyWaiting",
+	"onlyTheyWroteLast",
 ];
 
 export const EXTRA_FILTER_GROUPS: {
@@ -69,6 +71,11 @@ export const EXTRA_FILTER_GROUPS: {
 				name: "onlyWaiting",
 				label:
 					"Mostrar solo a los que el último mensaje es mío (espero respuesta)",
+			},
+			{
+				name: "onlyTheyWroteLast",
+				label:
+					"Mostrar solo a los que el último mensaje es de ellos (no fui yo el último)",
 			},
 		],
 	},
@@ -170,6 +177,8 @@ export class ExtraFiltersState {
 			return false;
 		if (on.onlyWaiting && !replyStatus.waitingForReply(profileId))
 			return false;
+		if (on.onlyTheyWroteLast && !replyStatus.theyWroteLast(profileId))
+			return false;
 		return true;
 	}
 
@@ -184,6 +193,8 @@ export class ExtraFiltersState {
 				return replyStatus.theyStartedIds();
 			case "onlyWaiting":
 				return replyStatus.waitingForReplyIds();
+			case "onlyTheyWroteLast":
+				return replyStatus.theyWroteLastIds();
 			default:
 				return [];
 		}

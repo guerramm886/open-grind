@@ -34,8 +34,9 @@ type Status = {
 	/** Who wrote the chat's first message (null: too long to tell). Missing
 	 *  on entries saved before this was tracked: those get read again once. */
 	first?: "us" | "them" | null;
-	/** The newest message is ours: waiting for their answer. */
-	lastFromUs?: boolean;
+	/** The newest message is ours (true) or theirs (false); null: no
+	 *  message to tell. */
+	lastFromUs?: boolean | null;
 };
 
 /** Pages read back to find who started a chat (a long one stays unknown). */
@@ -187,6 +188,17 @@ class ReplyStatus {
 			.filter((id) => this.waitingForReply(id));
 	}
 
+	/** The last message is theirs: they spoke last. */
+	theyWroteLast(profileId: number): boolean {
+		return this.#byProfile[profileId]?.lastFromUs === false;
+	}
+
+	theyWroteLastIds(): number[] {
+		return Object.keys(this.#byProfile)
+			.map(Number)
+			.filter((id) => this.theyWroteLast(id));
+	}
+
 	/** An album was just shared from here: they move to the album filter. */
 	markSharedAlbum(profileId: number): void {
 		const status = this.#byProfile[profileId];
@@ -308,7 +320,7 @@ class ReplyStatus {
 							sharedAlbum,
 							first,
 							// Unread messages are theirs.
-							lastFromUs: data.unreadCount > 0 ? false : (lastFromUs ?? false),
+							lastFromUs: data.unreadCount > 0 ? false : (lastFromUs ?? null),
 						};
 						changed = true;
 					} catch {
