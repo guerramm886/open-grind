@@ -36,6 +36,8 @@ const conversationDataSchema = z.object({
 	preview: z
 		.object({
 			type: z.string(),
+			/** Who sent the last message (the inbox gives it). */
+			senderId: z.number().nullish(),
 			text: z.string().nullish(),
 			albumId: z.number().nullish(),
 			imageHash: mediaHashPublicSchema.nullish(),

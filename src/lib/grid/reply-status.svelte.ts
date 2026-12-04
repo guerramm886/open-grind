@@ -90,6 +90,8 @@ class ReplyStatus {
 		// Sharing an album counts as writing to them.
 		const wrote = status?.wrote === true || this.#albumSharedWith.has(profileId);
 		if (!status || !wrote || status.replied) return false;
+		// Only once the chat was read (not just seen in the inbox).
+		if (status.first === undefined) return false;
 		if (this.#tappedMe.has(profileId)) return false;
 		return !albumOnly || this.#hasAlbum(profileId);
 	}
@@ -177,6 +179,11 @@ class ReplyStatus {
 			.filter((id) => this.theyStarted(id));
 	}
 
+	/** Whose the last message is: ours (true), theirs (false), unknown (null). */
+	lastFromUs(profileId: number): boolean | null {
+		return this.#byProfile[profileId]?.lastFromUs ?? null;
+	}
+
 	/** The last message is ours: waiting for their answer. */
 	waitingForReply(profileId: number): boolean {
 		return this.#byProfile[profileId]?.lastFromUs === true;
@@ -252,6 +259,39 @@ class ReplyStatus {
 			for (let page = 1; page <= MAX_PAGES; page += 1) {
 				const inbox = await getConversations({ page });
 				let anyNew = false;
+				// Whose the last message is comes with the inbox itself: use it
+				// at once, for every chat, before the slow reading below.
+				let quick = false;
+				for (const entry of inbox.entries) {
+					const other = entry.data.participants[0];
+					const sender = entry.data.preview?.senderId;
+					if (!other || typeof sender !== "number") continue;
+					const fromUs = sender === us;
+					const known = next[other.profileId];
+					if (known?.lastFromUs === fromUs && (fromUs || known.replied))
+						continue;
+					next[other.profileId] = {
+						at: known?.at ?? 0,
+						wrote: (known?.wrote ?? false) || fromUs,
+						replied: (known?.replied ?? false) || !fromUs,
+						sharedAlbum: known?.sharedAlbum ?? false,
+						first: known?.first,
+						lastFromUs: fromUs,
+					};
+					quick = true;
+				}
+				if (quick) {
+					this.#byProfile = { ...next };
+					this.#persist();
+				}
+				// Saved as it goes (every few chats), not only when a whole
+				// page of chats is done: the app may close before that.
+				let unsaved = 0;
+				const flush = () => {
+					unsaved = 0;
+					this.#byProfile = { ...next };
+					this.#persist();
+				};
 				// Several chats at once (each worker takes the next one).
 				const queue = [...inbox.entries];
 				const readOne = async (entry: (typeof queue)[number]) => {
@@ -319,10 +359,17 @@ class ReplyStatus {
 							replied: replied || !complete,
 							sharedAlbum,
 							first,
-							// Unread messages are theirs.
-							lastFromUs: data.unreadCount > 0 ? false : (lastFromUs ?? null),
+							// The inbox says it best; else unread messages are
+							// theirs; else the newest message read.
+							lastFromUs:
+								typeof data.preview?.senderId === "number"
+									? data.preview.senderId === us
+									: data.unreadCount > 0
+										? false
+										: (lastFromUs ?? null),
 						};
 						changed = true;
+						if (++unsaved >= 5) flush();
 					} catch {
 						/* try again next round */
 					}
@@ -334,10 +381,7 @@ class ReplyStatus {
 							await readOne(entry);
 					}),
 				);
-				if (changed) {
-					this.#byProfile = { ...next };
-					this.#persist();
-				}
+				if (changed) flush();
 				// Newest first: a page with nothing new means the rest is known.
 				if (inbox.nextPage === null || (!anyNew && Object.keys(next).length > 0))
 					break;

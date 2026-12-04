@@ -121,6 +121,11 @@ export class ReceivedPeople {
 	search = $state("");
 
 	ages = $state<Record<number, number | null>>({});
+	/** Distance read from the profile, for people whose chat didn't give one. */
+	distances = $state<Record<number, number | null>>({});
+	#distanceQueue: number[] = [];
+	#distanceAsked = new Set<number>();
+	#distanceWorkers = 0;
 	// Conversations whose gallery loaded with no available sent content — hidden
 	// from the grid, but re-checked on refresh (availability is dynamic).
 	#empty = $state<Record<string, true>>({});
@@ -778,6 +783,39 @@ export class ReceivedPeople {
 		setInterval(() => void pass(), 30 * 60_000);
 	}
 
+	/** Read this person's distance from their profile (a few at a time). */
+	ensureDistance(profileId: number): void {
+		if (this.#distanceAsked.has(profileId)) return;
+		this.#distanceAsked.add(profileId);
+		this.#distanceQueue.push(profileId);
+		while (this.#distanceWorkers < 3 && this.#distanceQueue.length > 0) {
+			this.#distanceWorkers += 1;
+			void (async () => {
+				for (
+					let id = this.#distanceQueue.shift();
+					id !== undefined;
+					id = this.#distanceQueue.shift()
+				) {
+					let distance: number | null = null;
+					try {
+						const profile = await getProfile(id);
+						distance = profile.distance ?? null;
+						if (!(id in this.ages))
+							this.ages = { ...this.ages, [id]: profile.age };
+					} catch {
+						/* unknown: stays at the end */
+					}
+					this.distances = { ...this.distances, [id]: distance };
+				}
+				this.#distanceWorkers -= 1;
+			})();
+		}
+	}
+
+	distanceOf(person: Person): number | null {
+		return person.distance ?? this.distances[person.profileId] ?? null;
+	}
+
 	ensureAge(profileId: number): void {
 		if (profileId in this.ages || this.#ageInFlight.has(profileId)) return;
 		this.#ageInFlight.add(profileId);
@@ -860,10 +898,16 @@ export class ReceivedPeople {
 		}
 		const sorted = [...list];
 		if (this.sort === "distance") {
+			// People whose chat gave no distance: read it from their profile.
+			for (const p of sorted)
+				if (p.distance === null) this.ensureDistance(p.profileId);
 			sorted.sort((a, b) => {
-				if (a.distance === null) return 1;
-				if (b.distance === null) return -1;
-				return a.distance - b.distance;
+				const da = this.distanceOf(a);
+				const db = this.distanceOf(b);
+				if (da === null && db === null) return 0;
+				if (da === null) return 1;
+				if (db === null) return -1;
+				return da - db;
 			});
 		} else {
 			// By when they SENT the media, not by chat activity or save time.

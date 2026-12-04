@@ -157,7 +157,16 @@
 		if (extraFilters.activeCount > 0) {
 			base = base.filter((entry) => {
 				const profileId = entry.data.participants[0]?.profileId;
-				return profileId !== undefined && extraFilters.passes(profileId);
+				if (profileId === undefined) return false;
+				// Whose the last message is, live from the chat list.
+				const sender = entry.data.preview?.senderId;
+				const lastFromUs =
+					typeof sender === "number"
+						? sender === conversations.ourProfileId
+						: entry.data.unreadCount > 0
+							? false
+							: null;
+				return extraFilters.passes(profileId, { lastFromUs });
 			});
 		}
 		if (ageFilterOn) {

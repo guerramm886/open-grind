@@ -152,9 +152,17 @@ export class ExtraFiltersState {
 		}
 	}
 
-	/** Whether this person stays in the list with the switches that are on. */
-	passes(profileId: number): boolean {
+	/**
+	 * Whether this person stays in the list with the switches that are on.
+	 * `lastFromUs`, when the caller knows it (the chat list does, live from the
+	 * inbox), wins over what the background scan saw.
+	 */
+	passes(profileId: number, live?: { lastFromUs: boolean | null }): boolean {
 		const on = this.on;
+		const lastFromUs =
+			live && live.lastFromUs !== null
+				? live.lastFromUs
+				: replyStatus.lastFromUs(profileId);
 		if (
 			on.hideSenders &&
 			(receivedArchive.sentByProfile(profileId)?.count ?? 0) > 0
@@ -175,10 +183,8 @@ export class ExtraFiltersState {
 		if (on.onlyPhotosAlbum && !photosAndAlbum(profileId)) return false;
 		if (on.onlyTheyStarted && !replyStatus.theyStarted(profileId))
 			return false;
-		if (on.onlyWaiting && !replyStatus.waitingForReply(profileId))
-			return false;
-		if (on.onlyTheyWroteLast && !replyStatus.theyWroteLast(profileId))
-			return false;
+		if (on.onlyWaiting && lastFromUs !== true) return false;
+		if (on.onlyTheyWroteLast && lastFromUs !== false) return false;
 		return true;
 	}
 

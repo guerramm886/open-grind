@@ -388,7 +388,7 @@
 		imageSrc={fallbackPhotos[person.conversationId] ?? null}
 		displayName={person.name}
 		age={people.ages[person.profileId] ?? null}
-		distance={person.distance}
+		distance={people.distanceOf(person)}
 		isFavorite={person.favorite}
 		href="/received/{person.conversationId}"
 	>
