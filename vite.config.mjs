@@ -1,15 +1,27 @@
 import { sveltekit } from "@sveltejs/kit/vite";
 import tailwindcss from "@tailwindcss/vite";
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { searchForWorkspaceRoot } from "vite";
 import { defineConfig } from "vitest/config";
+
+import { eachKeyDetails } from "./scripts/vite-each-key-details.mjs";
+
+const appVersion = JSON.parse(
+	readFileSync(
+		new URL("./src-tauri/tauri.conf.json", import.meta.url),
+		"utf-8",
+	),
+).version;
 
 // @ts-expect-error process is a nodejs global
 const host = process.env.TAURI_DEV_HOST;
 
 // https://vite.dev/config/
 export default defineConfig(async ({ command }) => ({
-	plugins: [sveltekit(), tailwindcss()],
+	plugins: [eachKeyDetails(), sveltekit(), tailwindcss()],
+
+	// The app's own version, shown in the on-screen error box.
+	define: { __OG_APP_VERSION__: JSON.stringify(appVersion) },
 	resolve: process.env.VITEST ? { conditions: ["browser"] } : undefined,
 
 	// OPEN_GRIND_STORE already selects the Android manifest overlay; exposing it
