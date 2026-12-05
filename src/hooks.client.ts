@@ -10,6 +10,12 @@ export const init: ClientInit = () => {
 	void import("$lib/backup/home-server.svelte").catch((error: unknown) =>
 		console.error("[home-server] could not start", error),
 	);
+	// The web version picks up the phone's crosses and phrases.
+	void import("$lib/backup/shared-settings.svelte")
+		.then(({ startWebSharedSync }) => startWebSharedSync())
+		.catch((error: unknown) =>
+			console.error("[shared-settings] could not start", error),
+		);
 };
 
 export const handleError: HandleClientError = ({ error, event }) => {

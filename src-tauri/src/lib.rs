@@ -291,6 +291,8 @@ pub fn run() {
             home_server::home_server_list,
             home_server::home_server_upload,
             home_server::home_server_settings,
+            home_server::home_server_storage_get,
+            home_server::home_server_storage_set,
             home_server::home_server_manifest,
             home_server::home_server_sync_status,
             home_server::home_server_put_item,

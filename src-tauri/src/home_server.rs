@@ -201,6 +201,37 @@ pub async fn home_server_get_item(
 	Ok(size)
 }
 
+/// The web version's own settings (a JSON object of key → text), to merge the
+/// ones shared with the phone (crossed people, phrases).
+#[tauri::command]
+pub async fn home_server_storage_get(url: String, password: String) -> Result<String, String> {
+	let response = client()?
+		.get(format!("{}/api/storage", base(&url)?))
+		.header("x-og-password", password)
+		.send()
+		.await
+		.map_err(text)?;
+	checked(response).await?.text().await.map_err(text)
+}
+
+/// Write some of the web version's settings: `{"set": {key: text}}`.
+#[tauri::command]
+pub async fn home_server_storage_set(
+	url: String,
+	password: String,
+	body: String,
+) -> Result<(), String> {
+	let response = client()?
+		.post(format!("{}/api/storage", base(&url)?))
+		.header("x-og-password", password)
+		.header("content-type", "application/json")
+		.body(body)
+		.send()
+		.await
+		.map_err(text)?;
+	checked(response).await.map(drop)
+}
+
 /// Send the settings snapshot (a JSON object of key → value).
 #[tauri::command]
 pub async fn home_server_settings(

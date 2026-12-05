@@ -13,6 +13,7 @@ import {
 	receivedArchive,
 } from "$lib/received/archive.svelte";
 import { settingAllowed } from "./backup.svelte";
+import { phoneIo, syncShared } from "./shared-settings.svelte";
 
 const CONFIG_KEY = "home-server-v1";
 const SENT_KEY = "home-server-settings-sent-v1";
@@ -26,7 +27,9 @@ type Config = { url: string; password: string };
 
 function readConfig(): Config {
 	try {
-		const raw: unknown = JSON.parse(localStorage.getItem(CONFIG_KEY) ?? "null");
+		const raw: unknown = JSON.parse(
+			localStorage.getItem(CONFIG_KEY) ?? "null",
+		);
 		if (raw && typeof raw === "object") {
 			const { url, password } = raw as Partial<Config>;
 			return {
@@ -96,7 +99,10 @@ class HomeServer {
 				password: this.password,
 			});
 			const { requested } = JSON.parse(text) as { requested?: unknown };
-			if (typeof requested !== "number" || requested <= this.#handledRequest)
+			if (
+				typeof requested !== "number" ||
+				requested <= this.#handledRequest
+			)
 				return;
 			const first = this.#handledRequest === 0;
 			this.#handledRequest = requested;
@@ -132,7 +138,10 @@ class HomeServer {
 
 	/** What the server keeps, by entry id. */
 	async #serverEntries(url: string, password: string) {
-		const text = await invoke<string>("home_server_manifest", { url, password });
+		const text = await invoke<string>("home_server_manifest", {
+			url,
+			password,
+		});
 		const parsed = JSON.parse(text) as { entries?: unknown };
 		const map = new Map<string, ArchivedEntry>();
 		if (Array.isArray(parsed.entries))
@@ -168,7 +177,10 @@ class HomeServer {
 				(entry) =>
 					!receivedArchive.isArchived(entry.id) &&
 					!receivedArchive.wasDeletedHere(entry.id) &&
-					!(entry.profileId !== null && swipeDecisions.isNope(entry.profileId)),
+					!(
+						entry.profileId !== null &&
+						swipeDecisions.isNope(entry.profileId)
+					),
 			)
 			.sort((a, b) => a.savedAt - b.savedAt);
 	}
@@ -240,7 +252,11 @@ class HomeServer {
 				} catch (error) {
 					this.syncFailed += 1;
 					this.syncProblem = String(error);
-					console.error("[home-server] sync up", entry.fileName, error);
+					console.error(
+						"[home-server] sync up",
+						entry.fileName,
+						error,
+					);
 				}
 				this.upDone += 1;
 			}
@@ -253,7 +269,11 @@ class HomeServer {
 				} catch (error) {
 					this.syncFailed += 1;
 					this.syncProblem = String(error);
-					console.error("[home-server] sync down", entry.fileName, error);
+					console.error(
+						"[home-server] sync down",
+						entry.fileName,
+						error,
+					);
 				}
 				this.downDone += 1;
 			}
@@ -293,7 +313,11 @@ class HomeServer {
 				} catch (error) {
 					failures += 1;
 					lastError = error;
-					console.error("[home-server] upload failed", entry.fileName, error);
+					console.error(
+						"[home-server] upload failed",
+						entry.fileName,
+						error,
+					);
 					if (failures >= MAX_FAILURES) break;
 				}
 				this.pending -= 1;
@@ -310,11 +334,23 @@ class HomeServer {
 					} catch (error) {
 						failures += 1;
 						lastError = error;
-						console.error("[home-server] download failed", entry.fileName, error);
+						console.error(
+							"[home-server] download failed",
+							entry.fileName,
+							error,
+						);
 						if (failures >= MAX_FAILURES) break;
 					}
 					this.pending -= 1;
 				}
+			}
+
+			// Crossed people and phrases, both ways with the web version.
+			try {
+				await syncShared("phone", phoneIo(url, password));
+			} catch (error) {
+				lastError ??= error;
+				console.error("[home-server] shared settings", error);
 			}
 
 			const snapshot = settingsSnapshot();

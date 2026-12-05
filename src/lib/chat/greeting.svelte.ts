@@ -3,12 +3,12 @@
 
 import type { DrawerMedia } from "$lib/api/messaging/drawer";
 
-const STORAGE_KEY = "greeting-message-v1";
-const PHRASES_KEY = "greeting-phrases-v1";
-const ALBUM_KEY = "greeting-album-v1";
-const WRAP_KEY = "greeting-phrases-wrap-v1";
-const PHOTOS_KEY = "greeting-photos-v1";
-const REUSABLE_KEY = "greeting-phrases-reusable-v1";
+export const STORAGE_KEY = "greeting-message-v1";
+export const PHRASES_KEY = "greeting-phrases-v1";
+export const ALBUM_KEY = "greeting-album-v1";
+export const WRAP_KEY = "greeting-phrases-wrap-v1";
+export const PHOTOS_KEY = "greeting-photos-v1";
+export const REUSABLE_KEY = "greeting-phrases-reusable-v1";
 
 class Greeting {
 	message = $state(load());
@@ -21,6 +21,16 @@ class Greeting {
 	photos = $state<DrawerMedia[]>(loadPhotos());
 	/** Phrases that are never struck through after use: sent again at will. */
 	reusablePhrases = $state<string[]>(loadReusable());
+
+	/** Read again after the other device's phrases were merged in. */
+	reload(): void {
+		this.message = load();
+		this.phrases = loadPhrases();
+		this.albumId = loadAlbumId();
+		this.phrasesWrap = loadWrap();
+		this.photos = loadPhotos();
+		this.reusablePhrases = loadReusable();
+	}
 
 	isReusable(phrase: string): boolean {
 		return this.reusablePhrases.includes(phrase.trim());

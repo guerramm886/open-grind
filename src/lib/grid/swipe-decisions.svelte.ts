@@ -4,12 +4,19 @@ import type { GridProfile } from "./grid";
 // "Cross" hides a profile from the grid; "later" only lasts for this session.
 // The heart is Grindr's real favorite (handled server-side, not here).
 
-const STORAGE_KEY = "crossed-profiles-v1";
+// id → when it was crossed (ms), or `true` for crosses from before that was
+// kept. Un-crossing leaves the time in UNDONE_KEY, so the phone and the web
+// version (see backup/shared-settings) can tell which came last.
+export const CROSSED_KEY = "crossed-profiles-v1";
+export const UNDONE_KEY = "crossed-profiles-undone-v1";
+const STORAGE_KEY = CROSSED_KEY;
 
-function load(): Record<number, true> {
+type Crossed = Record<number, true | number>;
+
+function load(): Crossed {
 	try {
 		const raw = localStorage.getItem(STORAGE_KEY);
-		return raw ? (JSON.parse(raw) as Record<number, true>) : {};
+		return raw ? (JSON.parse(raw) as Crossed) : {};
 	} catch {
 		return {};
 	}
@@ -18,12 +25,18 @@ function load(): Record<number, true> {
 export type DecisionAction = { id: number; action: "cross" | "favorite" };
 
 class SwipeDecisions {
-	#crossed: Record<number, true> = $state.raw(load());
+	#crossed: Crossed = $state.raw(load());
 	// Most recent decisions, for the "undo" button (session only).
 	#history: DecisionAction[] = $state.raw([]);
 
 	isNope(id: number): boolean {
-		return this.#crossed[id] === true;
+		const value = this.#crossed[id];
+		return value === true || typeof value === "number";
+	}
+
+	/** Read again after another device's crosses were merged in. */
+	reload(): void {
+		this.#crossed = load();
 	}
 
 	get canUndo(): boolean {
@@ -50,7 +63,7 @@ class SwipeDecisions {
 	}
 
 	cross(id: number): void {
-		this.#crossed = { ...this.#crossed, [id]: true };
+		this.#crossed = { ...this.#crossed, [id]: Date.now() };
 		this.#persist();
 	}
 
@@ -59,6 +72,17 @@ class SwipeDecisions {
 		delete rest[id];
 		this.#crossed = rest;
 		this.#persist();
+		try {
+			const undone = JSON.parse(
+				localStorage.getItem(UNDONE_KEY) ?? "{}",
+			) as Record<number, number>;
+			localStorage.setItem(
+				UNDONE_KEY,
+				JSON.stringify({ ...undone, [id]: Date.now() }),
+			);
+		} catch (error) {
+			console.error(error);
+		}
 	}
 
 	#isUndecided(profile: GridProfile): boolean {
