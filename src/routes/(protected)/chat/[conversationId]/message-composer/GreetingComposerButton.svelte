@@ -53,6 +53,19 @@
 	let pressTimer: ReturnType<typeof setTimeout> | null = null;
 	let longPressed = false;
 
+	// One of each: the same photo picked twice (or uploaded again, which
+	// returns the photo already there) made the editor fail to open
+	// ("each_key_duplicate").
+	function uniqueBy<T>(items: readonly T[], key: (item: T) => unknown): T[] {
+		const seen = new Set<unknown>();
+		return items.filter((item) => {
+			const k = key(item);
+			if (seen.has(k)) return false;
+			seen.add(k);
+			return true;
+		});
+	}
+
 	function openConfig() {
 		draft = greeting.message;
 		draftPhrases =
@@ -62,12 +75,15 @@
 		);
 		draftAlbumId = greeting.albumId;
 		draftWrap = greeting.phrasesWrap;
-		draftPhotos = [...greeting.photos];
+		draftPhotos = uniqueBy(greeting.photos, (photo) => photo.id);
 		showDrawer = false;
 		configOpen = true;
 		void getMyAlbums()
 			.then((res) => {
-				myAlbums = res.albums.filter((album) => album.isShareable);
+				myAlbums = uniqueBy(
+					res.albums.filter((album) => album.isShareable),
+					(album) => album.albumId,
+				);
 			})
 			.catch((error) => console.error(error));
 	}
@@ -80,7 +96,7 @@
 		);
 		greeting.saveAlbum(draftAlbumId);
 		greeting.saveWrap(draftWrap);
-		greeting.savePhotos(draftPhotos);
+		greeting.savePhotos(uniqueBy(draftPhotos, (photo) => photo.id));
 		configOpen = false;
 	}
 
@@ -91,7 +107,10 @@
 			const picked = await pickMultipleMedia("media");
 			for (const item of picked) {
 				try {
-					draftPhotos = [...draftPhotos, await addMediaToDrawer(item)];
+					draftPhotos = uniqueBy(
+						[...draftPhotos, await addMediaToDrawer(item)],
+						(photo) => photo.id,
+					);
 				} catch (error) {
 					toast.error(chatMediaFailureMessage(error));
 				}
@@ -110,7 +129,7 @@
 		if (showDrawer && drawerMedia === null) {
 			loadingDrawer = true;
 			try {
-				drawerMedia = await getAllDrawerMedia();
+				drawerMedia = uniqueBy(await getAllDrawerMedia(), (item) => item.id);
 			} catch (error) {
 				showErrorToast({
 					label: "No se pudieron cargar tus fotos subidas",
