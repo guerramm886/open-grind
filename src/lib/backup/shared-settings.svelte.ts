@@ -82,10 +82,8 @@ function joinLists(local: string, remote: string): string {
 	const theirs = parseStrings(remote);
 	if (mine === null) return remote;
 	if (theirs === null) return local;
-	return JSON.stringify([
-		...mine,
-		...theirs.filter((item) => !mine.includes(item)),
-	]);
+	// Each phrase once, even if one side already had it twice.
+	return JSON.stringify([...new Set([...mine, ...theirs])]);
 }
 
 function joinByChat(

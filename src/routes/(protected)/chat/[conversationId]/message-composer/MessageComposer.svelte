@@ -7,6 +7,7 @@
 	import { showErrorToast } from "$lib/api/error-toast";
 	import { getConversations } from "$lib/chat/conversations-context.svelte";
 	import { greeting } from "$lib/chat/greeting.svelte";
+	import { uniqueBy } from "$lib/util/unique-by";
 	import { usedPhrases } from "$lib/chat/used-phrases.svelte";
 	import { draftFromMessage } from "$lib/model/messaging/messages";
 	import { dismissOnBackGesture } from "$lib/platform/back-gesture-event.svelte";
@@ -207,7 +208,7 @@
 		>
 			<!-- Always in the configured order: a phrase keeps its place on
 			     screen even after it is struck. -->
-			{#each greeting.phrases as phrase (phrase)}
+			{#each uniqueBy(greeting.phrases, (p) => p) as phrase (phrase)}
 				{@const used = phraseUsed(phrase)}
 				<button
 					type="button"

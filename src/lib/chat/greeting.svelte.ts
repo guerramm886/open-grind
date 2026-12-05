@@ -68,9 +68,14 @@ class Greeting {
 	}
 
 	savePhrases(phrases: string[]): void {
-		this.phrases = phrases
-			.map((phrase) => phrase.trim())
-			.filter((phrase) => phrase !== "");
+		// Each phrase once: a repeat broke the phrase bar (each_key_duplicate).
+		this.phrases = [
+			...new Set(
+				phrases
+					.map((phrase) => phrase.trim())
+					.filter((phrase) => phrase !== ""),
+			),
+		];
 		try {
 			localStorage.setItem(PHRASES_KEY, JSON.stringify(this.phrases));
 		} catch (error) {
@@ -162,8 +167,15 @@ function loadPhrases(): string[] {
 		const raw = localStorage.getItem(PHRASES_KEY);
 		if (!raw) return [];
 		const list: unknown = JSON.parse(raw);
+		// Lists saved before repeats were removed still show every phrase once.
 		return Array.isArray(list)
-			? list.filter((item): item is string => typeof item === "string")
+			? [
+					...new Set(
+						list.filter(
+							(item): item is string => typeof item === "string",
+						),
+					),
+				]
 			: [];
 	} catch {
 		return [];
