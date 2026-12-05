@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { uniqueBy } from "$lib/util/unique-by";
 	import ArrowLeftIcon from "phosphor-svelte/lib/ArrowLeftIcon";
 	import ImagesSquareIcon from "phosphor-svelte/lib/ImagesSquareIcon";
 	import LockSimpleIcon from "phosphor-svelte/lib/LockSimpleIcon";
@@ -158,7 +159,7 @@
 					{openCount} de {albums.length} se pueden ver. Los que tienen
 					candado están bloqueados por el límite de Grindr.
 				</p>
-				{#each albums as album (album.albumId)}
+				{#each uniqueBy(albums, (a) => a.albumId) as album (album.albumId)}
 					{@const saved = savedOf(album)}
 					{@const total = album.imageCount + album.videoCount}
 					<a

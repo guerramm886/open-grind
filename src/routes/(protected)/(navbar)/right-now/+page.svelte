@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { uniqueBy } from "$lib/util/unique-by";
 	import ArrowClockwiseIcon from "phosphor-svelte/lib/ArrowClockwiseIcon";
 	import HouseIcon from "phosphor-svelte/lib/HouseIcon";
 	import LockSimpleIcon from "phosphor-svelte/lib/LockSimpleIcon";
@@ -448,7 +449,7 @@
 				<div
 					class="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5 2xl:grid-cols-6"
 				>
-					{#each visible as post (post.profileId)}
+					{#each uniqueBy(visible, (p) => p.profileId) as post (post.profileId)}
 						{@const photo = photoOf(post)}
 						<div
 							class="relative aspect-square overflow-hidden rounded-lg bg-stone-700"

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { uniqueBy } from "$lib/util/unique-by";
 	import { beforeNavigate } from "$app/navigation";
 	import { onDestroy } from "svelte";
 
@@ -116,7 +117,7 @@
 					<Skeleton />
 				{/each}
 			{:else}
-				{#each visibleIds as profileId (profileId)}
+				{#each uniqueBy(visibleIds, (id) => id) as profileId (profileId)}
 					{@const profile = list.profile(profileId)}
 					{#if profile === undefined}
 						<Skeleton />

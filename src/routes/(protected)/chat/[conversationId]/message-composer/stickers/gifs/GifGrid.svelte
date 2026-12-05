@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { uniqueBy } from "$lib/util/unique-by";
 	import MagnifyingGlassIcon from "phosphor-svelte/lib/MagnifyingGlassIcon";
 	import { prefersReducedMotion } from "svelte/motion";
 
@@ -57,7 +58,7 @@
 		</Empty.Root>
 	{:else}
 		<div data-slot="sticker-grid" class={GRID_CLASS}>
-			{#each feed.gifs as gif (gif.id)}
+			{#each uniqueBy(feed.gifs, (g) => g.id) as gif (gif.id)}
 				<StickerTile
 					label={gif.alt}
 					selected={gif.id === pickedId}

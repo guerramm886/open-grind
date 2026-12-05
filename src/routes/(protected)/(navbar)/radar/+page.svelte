@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { uniqueBy } from "$lib/util/unique-by";
 	import ArrowLeftIcon from "phosphor-svelte/lib/ArrowLeftIcon";
 	import CrosshairIcon from "phosphor-svelte/lib/CrosshairIcon";
 	import { untrack } from "svelte";
@@ -184,7 +185,8 @@
 	);
 	const filtered = $derived(
 		rendered.filter((profile) => {
-			if (filters.who === "favorites" && !profile.isFavorite) return false;
+			if (filters.who === "favorites" && !profile.isFavorite)
+				return false;
 			if (filters.who === "others" && profile.isFavorite) return false;
 			if (filters.onlineOnly && !((profile.onlineUntil ?? 0) > getNow()))
 				return false;
@@ -202,14 +204,19 @@
 	const hiddenDistance = $derived(filtered.length - withDistance.length);
 	const filteredOut = $derived(rendered.length - filtered.length);
 	const farthest = $derived(
-		withDistance.reduce((max, profile) => Math.max(max, profile.distance), 0),
+		withDistance.reduce(
+			(max, profile) => Math.max(max, profile.distance),
+			0,
+		),
 	);
 	const maxDistance = $derived(Math.max(range ?? farthest, 200));
 	const shown = $derived(
 		withDistance.filter((profile) => profile.distance <= maxDistance),
 	);
 	const outside = $derived(withDistance.length - shown.length);
-	const byId = $derived(new Map(shown.map((profile) => [profile.id, profile])));
+	const byId = $derived(
+		new Map(shown.map((profile) => [profile.id, profile])),
+	);
 
 	const size = $derived(Math.max(Math.min(width, 640), 240));
 	// Smaller photos when many people are close, so they overlap less.
@@ -356,7 +363,7 @@
 <main class="screen-nav-host">
 	<div class="pull-scroller">
 		<div
-			class="mx-auto mt-36 flex min-h-overscrollable w-full max-w-160 flex-col gap-4 px-4 pt-header-clear-16 pb-nav-clear"
+			class="mx-auto min-h-overscrollable mt-36 flex w-full max-w-160 flex-col gap-4 px-4 pt-header-clear-16 pb-nav-clear"
 		>
 			{#await preferencesHydrated then}
 				{#if geohash === null}
@@ -399,11 +406,14 @@
 								Vos
 							</div>
 
-							{#each dots as dot (dot.id)}
+							{#each uniqueBy(dots, (d) => d.id) as dot (dot.id)}
 								{@const profile = byId.get(dot.id)}
 								{#if profile}
-									{@const hash = profile.profilePhotosHashes?.[0] ?? null}
-									{@const online = (profile.onlineUntil ?? 0) > getNow()}
+									{@const hash =
+										profile.profilePhotosHashes?.[0] ??
+										null}
+									{@const online =
+										(profile.onlineUntil ?? 0) > getNow()}
 									<button
 										type="button"
 										class="absolute -translate-x-1/2 -translate-y-1/2 overflow-visible rounded-lg shadow-md ring-2 ring-background active:scale-95"
@@ -416,7 +426,10 @@
 									>
 										{#if hash}
 											<img
-												src={profileMediaUrl({ mediaHash: hash, size: "thumb" })}
+												src={profileMediaUrl({
+													mediaHash: hash,
+													size: "thumb",
+												})}
 												alt=""
 												loading="lazy"
 												class="size-full rounded-lg bg-neutral-800 object-cover"
@@ -425,7 +438,9 @@
 											<span
 												class="flex size-full items-center justify-center rounded-lg bg-black"
 											>
-												<UserSilhouette class="size-3/5" />
+												<UserSilhouette
+													class="size-3/5"
+												/>
 											</span>
 										{/if}
 										{#if online}
@@ -440,10 +455,11 @@
 					</div>
 
 					<p class="text-center text-xs text-muted-foreground">
-						Pellizcá el radar con dos dedos para cambiar la distancia
-						(abrir = menos, cerrar = más). Cada anillo es la distancia que
-						muestra Grindr. La dirección no es real: Grindr no la da, así
-						que cada persona queda en un lugar fijo de su anillo.
+						Pellizcá el radar con dos dedos para cambiar la
+						distancia (abrir = menos, cerrar = más). Cada anillo es
+						la distancia que muestra Grindr. La dirección no es
+						real: Grindr no la da, así que cada persona queda en un
+						lugar fijo de su anillo.
 					</p>
 
 					<p class="text-center text-xs text-muted-foreground">
@@ -474,8 +490,10 @@
 						<div class="rounded-xl border p-3">
 							<p class="text-sm font-semibold">Los más cerca</p>
 							<ul class="mt-2 flex flex-col gap-2">
-								{#each nearest as profile (profile.id)}
-									{@const hash = profile.profilePhotosHashes?.[0] ?? null}
+								{#each uniqueBy(nearest, (p) => p.id) as profile (profile.id)}
+									{@const hash =
+										profile.profilePhotosHashes?.[0] ??
+										null}
 									<li>
 										<button
 											type="button"
@@ -496,14 +514,24 @@
 												<span
 													class="flex size-10 items-center justify-center rounded-lg bg-black"
 												>
-													<UserSilhouette class="size-3/5" />
+													<UserSilhouette
+														class="size-3/5"
+													/>
 												</span>
 											{/if}
-											<span class="min-w-0 flex-1 truncate text-sm">
-												{profile.displayName ?? "Sin nombre"}
+											<span
+												class="min-w-0 flex-1 truncate text-sm"
+											>
+												{profile.displayName ??
+													"Sin nombre"}
 											</span>
-											<span class="text-sm text-muted-foreground">
-												{formatDistance(profile.distance, units)}
+											<span
+												class="text-sm text-muted-foreground"
+											>
+												{formatDistance(
+													profile.distance,
+													units,
+												)}
 											</span>
 										</button>
 									</li>

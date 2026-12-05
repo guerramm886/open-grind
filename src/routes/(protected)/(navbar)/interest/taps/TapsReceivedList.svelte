@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { uniqueBy } from "$lib/util/unique-by";
 	import { untrack } from "svelte";
 
 	import ApiErrorDisplay from "$lib/components/feedback/ApiErrorDisplay.svelte";
@@ -61,7 +62,7 @@
 					/>
 				</div>
 			{:else}
-				{#each taps.taps as tap (tap.profileId)}
+				{#each uniqueBy(taps.taps, (t) => t.profileId) as tap (tap.profileId)}
 					<TapReceivedProfile {tap} />
 				{:else}
 					<EmptyTapsList />

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { uniqueBy } from "$lib/util/unique-by";
 	import MediaImage from "$lib/components/shared/MediaImage.svelte";
 	import type { GaymojiItem } from "$lib/api/messaging/gaymoji";
 	import type { GaymojiSection } from "$lib/chat/gaymoji-sections";
@@ -50,7 +51,7 @@
 		style:padding-top="{view.paddingTopPx}px"
 		style:padding-bottom="{view.paddingBottomPx}px"
 	>
-		{#each visibleItems as gaymoji (gaymoji.id)}
+		{#each uniqueBy(visibleItems, (g) => g.id) as gaymoji (gaymoji.id)}
 			<StickerTile
 				label={gaymoji.label}
 				selected={gaymoji.id === pickedId}

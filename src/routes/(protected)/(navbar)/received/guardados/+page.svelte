@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { uniqueBy } from "$lib/util/unique-by";
 	import ArrowLeftIcon from "phosphor-svelte/lib/ArrowLeftIcon";
 	import BookmarksSimpleIcon from "phosphor-svelte/lib/BookmarksSimpleIcon";
 
@@ -60,7 +61,7 @@
 				</p>
 			{:else}
 				<div class="photo-grid">
-					{#each shown as person (person.conversationId)}
+					{#each uniqueBy(shown, (p) => p.conversationId) as person (person.conversationId)}
 						<ProfileMiniCard
 							mediaHash={person.mediaHash}
 							displayName={person.name}

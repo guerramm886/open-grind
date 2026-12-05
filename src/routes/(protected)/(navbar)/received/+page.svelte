@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { uniqueBy } from "$lib/util/unique-by";
 	import ArrowClockwiseIcon from "phosphor-svelte/lib/ArrowClockwiseIcon";
 	import ArrowLeftIcon from "phosphor-svelte/lib/ArrowLeftIcon";
 	import HeartIcon from "phosphor-svelte/lib/HeartIcon";
@@ -356,14 +357,14 @@
 				</p>
 			{:else if query !== ""}
 				<div class="photo-grid">
-					{#each shown as person (person.conversationId)}
+					{#each uniqueBy(shown, (p) => p.conversationId) as person (person.conversationId)}
 						{@render tile(person)}
 					{/each}
 				</div>
 			{/if}
 			{#if all.length > 0}
 				<div class={["photo-grid", { hidden: query !== "" }]}>
-					{#each allBuilt as person (person.conversationId)}
+					{#each uniqueBy(allBuilt, (p) => p.conversationId) as person (person.conversationId)}
 						{@render tile(person)}
 					{/each}
 				</div>

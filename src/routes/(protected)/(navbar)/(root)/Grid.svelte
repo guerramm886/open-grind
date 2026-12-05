@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { uniqueBy } from "$lib/util/unique-by";
 	import { onMount, untrack } from "svelte";
 
 	import { showErrorToast } from "$lib/api/error-toast";
@@ -381,7 +382,7 @@
 						>{:else if media.length === 0}<span
 							>No hay fotos cargadas.</span
 						>{/if}
-					{#each media ?? [] as item (item.id)}
+					{#each uniqueBy(media ?? [], (m) => m.id) as item (item.id)}
 						<button
 							type="button"
 							class="relative size-20 overflow-hidden rounded-lg"
@@ -422,7 +423,7 @@
 						>{:else if albums.length === 0}<span
 							>No tenés álbumes para compartir.</span
 						>{/if}
-					{#each albums ?? [] as album (album.albumId)}
+					{#each uniqueBy(albums ?? [], (a) => a.albumId) as album (album.albumId)}
 						<button
 							type="button"
 							class={[
@@ -537,7 +538,7 @@
 			{#if gridState.profiles.length === 0 && !invisible}
 				<EmptyGrid />
 			{/if}
-			{#each visibleProfiles as item (item.id)}
+			{#each uniqueBy(visibleProfiles, (p) => p.id) as item (item.id)}
 				{#if item.type === "rendered"}
 					<div class="relative">
 						<GridProfileMiniCard

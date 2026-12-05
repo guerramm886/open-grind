@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { uniqueBy } from "$lib/util/unique-by";
 	import { z } from "zod";
 
 	import { signedInProfileId } from "$lib/api/current-session";
@@ -133,7 +134,7 @@
 			<h2 class="text-lg font-semibold">Mensajes guardados</h2>
 			{#if error}<p role="alert">{error}</p>
 				<button type="button" onclick={load}>Reintentar</button>{/if}
-			{#each saved as entry (entry.id)}
+			{#each uniqueBy(saved, (e) => e.id) as entry (entry.id)}
 				<div class="flex items-center gap-2 rounded-xl bg-card p-3">
 					<button
 						type="button"
@@ -163,7 +164,7 @@
 				></textarea>
 				<p>Elegí fotos ya cargadas:</p>
 				<div class="flex flex-wrap gap-2">
-					{#each media ?? [] as item (item.id)}
+					{#each uniqueBy(media ?? [], (m) => m.id) as item (item.id)}
 						<button
 							type="button"
 							class="relative size-20 overflow-hidden rounded-lg"

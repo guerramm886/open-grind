@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { uniqueBy } from "$lib/util/unique-by";
 	import { promptCopyError } from "$lib/api/error-copy";
 	import { showErrorToast } from "$lib/api/error-toast";
 	import { tieredFeature } from "$lib/api/error-urn";
@@ -143,65 +144,68 @@
 </script>
 
 <div class="contents" bind:this={photosEl}>
-	{#each shownMessages as message (message.messageId)}
+	{#each uniqueBy(shownMessages, (m) => m.messageId) as message (message.messageId)}
 		{@const isOut = message.senderId === conversationState.ourProfileId}
-	{@const delivered = message.status === "sent"}
-	{@const layout = layoutByMessageId.get(message.messageId)}
-	{@const indexInStack = layout?.indexInStack ?? 0}
-	{@const stackLength = layout?.stackLength ?? 1}
-	{@const dayStart = layout?.dayStart}
-	{@const isRead =
-		message.messageId === readMarks.read
-			? true
-			: message.messageId === readMarks.sent
-				? false
-				: null}
-	<Message
-		{message}
-		{isOut}
-		{indexInStack}
-		{stackLength}
-		{dayStart}
-		status={message.status}
-		{isRead}
-		readAt={isRead === true ? readMarks.readAt : null}
-		onVisible={!isOut
-			? () => {
-					seenMessageIds.add(message.messageId);
-					conversationState.reportRead(message);
+		{@const delivered = message.status === "sent"}
+		{@const layout = layoutByMessageId.get(message.messageId)}
+		{@const indexInStack = layout?.indexInStack ?? 0}
+		{@const stackLength = layout?.stackLength ?? 1}
+		{@const dayStart = layout?.dayStart}
+		{@const isRead =
+			message.messageId === readMarks.read
+				? true
+				: message.messageId === readMarks.sent
+					? false
+					: null}
+		<Message
+			{message}
+			{isOut}
+			{indexInStack}
+			{stackLength}
+			{dayStart}
+			status={message.status}
+			{isRead}
+			readAt={isRead === true ? readMarks.readAt : null}
+			onVisible={!isOut
+				? () => {
+						seenMessageIds.add(message.messageId);
+						conversationState.reportRead(message);
+					}
+				: undefined}
+			onDelete={message.status === "pending"
+				? undefined
+				: () => deleteForMe(message)}
+			onReply={delivered && !message.unsent
+				? () => conversationState.setReplyTo(message)
+				: undefined}
+			onReport={!isOut && conversationState.profile
+				? () => {
+						reportProfileId =
+							conversationState.profile?.profileId ?? null;
+						reportOpen = reportProfileId !== null;
+					}
+				: undefined}
+			onReact={async (reactionType: number) => {
+				try {
+					await conversationState.reactTo({
+						messageId: message.messageId,
+						reactionType,
+					});
+				} catch (error) {
+					console.error(error);
+					showErrorToast({
+						label: "Failed to react to message",
+						error,
+					});
 				}
-			: undefined}
-		onDelete={message.status === "pending"
-			? undefined
-			: () => deleteForMe(message)}
-		onReply={delivered && !message.unsent
-			? () => conversationState.setReplyTo(message)
-			: undefined}
-		onReport={!isOut && conversationState.profile
-			? () => {
-					reportProfileId =
-						conversationState.profile?.profileId ?? null;
-					reportOpen = reportProfileId !== null;
-				}
-			: undefined}
-		onReact={async (reactionType: number) => {
-			try {
-				await conversationState.reactTo({
-					messageId: message.messageId,
-					reactionType,
-				});
-			} catch (error) {
-				console.error(error);
-				showErrorToast({ label: "Failed to react to message", error });
-			}
-		}}
-		onUnsend={isOut && delivered && !message.unsent
-			? () => void requestUnsend(message.messageId)
-			: undefined}
-		onCopyError={message.status === "error"
-			? () => void promptCopyError(message.sendError).catch(() => {})
-			: undefined}
-	/>
+			}}
+			onUnsend={isOut && delivered && !message.unsent
+				? () => void requestUnsend(message.messageId)
+				: undefined}
+			onCopyError={message.status === "error"
+				? () => void promptCopyError(message.sendError).catch(() => {})
+				: undefined}
+		/>
 	{/each}
 </div>
 
