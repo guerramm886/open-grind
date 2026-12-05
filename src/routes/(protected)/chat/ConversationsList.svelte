@@ -136,10 +136,19 @@
 	});
 
 	const orderedEntries = $derived.by(() => {
+		// One row per chat: a chat that moved while the pages loaded could
+		// come twice, and the whole list then failed ("each_key_duplicate").
+		const seenIds = new Set<string>();
+		const unique = conversations.entries.filter((entry) => {
+			const id = entry.data.conversationId;
+			if (seenIds.has(id)) return false;
+			seenIds.add(id);
+			return true;
+		});
 		let base =
 			sortOrder === "recent"
-				? conversations.entries
-				: conversations.entries.toSorted(
+				? unique
+				: unique.toSorted(
 						(a, b) =>
 							(a.data.participants[0]?.distanceMetres ??
 								Infinity) -

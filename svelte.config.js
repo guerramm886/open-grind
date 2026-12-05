@@ -53,10 +53,17 @@ try {
 	grindrApiVersion = scrapeHeaderConst("APP_VERSION");
 	grindrApiBuildNumber = scrapeHeaderConst("BUILD_NUMBER");
 } catch (error) {
-	if (!process.env.OPEN_GRIND_SKIP_CARGO) throw error;
-	console.warn(
-		"[svelte.config] cargo unavailable; using a placeholder API version (type-check/dev only)",
-	);
+	// A build without Rust (GitHub Actions unavailable) can pass the real
+	// values, taken from a previous build.
+	if (process.env.GRINDR_API_VERSION && process.env.GRINDR_API_BUILD) {
+		grindrApiVersion = process.env.GRINDR_API_VERSION;
+		grindrApiBuildNumber = process.env.GRINDR_API_BUILD;
+	} else {
+		if (!process.env.OPEN_GRIND_SKIP_CARGO) throw error;
+		console.warn(
+			"[svelte.config] cargo unavailable; using a placeholder API version (type-check/dev only)",
+		);
+	}
 }
 
 /** @type {import('@sveltejs/kit').Config} */
