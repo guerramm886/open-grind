@@ -14,10 +14,14 @@ const MODEL = "gemini-flash-lite-latest";
 // tier's payload limits and let partial results come back sooner.
 export const GEMINI_BATCH = 6;
 // Thumbnails are small, so more of them fit in one request.
-export const GEMINI_THUMB_BATCH = 12;
+export const GEMINI_THUMB_BATCH = 8;
 
-export function geminiEndpoint(key: string): string {
-	return `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${encodeURIComponent(key)}`;
+// Looking at photos needs the full Flash model: Lite answered photo searches
+// badly (it missed plain things like hair colour).
+const VISION_MODEL = "gemini-flash-latest";
+
+export function geminiEndpoint(key: string, model = MODEL): string {
+	return `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`;
 }
 
 class GeminiSettings {
@@ -86,7 +90,30 @@ function parseMatchNumbers(text: string): number[] {
 		.filter((value) => Number.isFinite(value));
 }
 
-export type VisionCandidate = { id: number; mediaHash: string };
+/** Photo numbers marked as matching, from the JSON answer (or, if the model
+ *  answered something else, any numbers in a list). */
+export function matchedNumbers(text: string): number[] {
+	try {
+		const value: unknown = JSON.parse(text);
+		if (Array.isArray(value) && value.every((item) => typeof item === "number"))
+			return value as number[];
+		if (Array.isArray(value))
+			return value
+				.filter(
+					(item): item is { foto: number; coincide: boolean } =>
+						typeof item === "object" &&
+						item !== null &&
+						typeof (item as { foto?: unknown }).foto === "number" &&
+						(item as { coincide?: unknown }).coincide === true,
+				)
+				.map((item) => item.foto);
+	} catch {
+		/* not JSON: fall back below */
+	}
+	return parseMatchNumbers(text);
+}
+
+export type VisionCandidate ={ id: number; mediaHash: string };
 
 export type BatchResult = {
 	/** Ids from the batch whose photo matches the query. */
@@ -129,24 +156,57 @@ export async function geminiMatchBatch({
 			result.failed = true;
 			continue;
 		}
-		images.push({ inlineData: { mimeType: "image/jpeg", data } });
+		// Each photo goes right after its own label, so the numbers in the
+		// answer can't get mixed up.
+		images.push(
+			{ text: `Foto ${order.length + 1}:` },
+			{ inlineData: { mimeType: "image/jpeg", data } },
+		);
 		order.push(candidate.id);
 	}
 	if (order.length === 0) return result;
 	const parts: unknown[] = [
 		{
 			text:
-				`Te muestro ${order.length} fotos de perfil, numeradas del 1 al ${order.length} en el orden en que aparecen. ` +
-				`Devolvé SOLO un array JSON con los números de las fotos que coincidan con esta descripción: "${query}". ` +
-				`Considerá lo que se ve en la imagen (personas, apariencia, rasgos, lugar, objetos). Si ninguna coincide, devolvé []. No expliques nada.`,
+				`Sos un buscador de fotos literal. Te paso ${order.length} fotos de perfil, cada una después de su número ("Foto N:"). ` +
+				`Para CADA foto decidí si lo que se ve cumple, tal cual, esta búsqueda: "${query}". ` +
+				`Mirá rasgos visibles: color y largo del pelo, tono de piel, barba, vello, tatuajes, contextura, edad aparente, ropa, lugar y objetos. ` +
+				`Interpretá la búsqueda como la diría una persona común (por ejemplo "rubio" = pelo rubio o claro; "morocho" = pelo oscuro). ` +
+				`Si la foto no muestra a una persona o no se puede saber, poné false. ` +
+				`Contestá una entrada por foto, con su número.`,
 		},
 		...images,
 	];
-	const body = JSON.stringify({ contents: [{ parts }] });
+	const body = JSON.stringify({
+		contents: [{ parts }],
+		generationConfig: {
+			temperature: 0,
+			responseMimeType: "application/json",
+			responseSchema: {
+				type: "ARRAY",
+				items: {
+					type: "OBJECT",
+					properties: {
+						foto: { type: "INTEGER" },
+						coincide: { type: "BOOLEAN" },
+					},
+					required: ["foto", "coincide"],
+				},
+			},
+		},
+		// Profile photos often show skin: without this many batches come back
+		// empty (blocked) and look like "nobody matched".
+		safetySettings: [
+			"HARM_CATEGORY_HARASSMENT",
+			"HARM_CATEGORY_HATE_SPEECH",
+			"HARM_CATEGORY_SEXUALLY_EXPLICIT",
+			"HARM_CATEGORY_DANGEROUS_CONTENT",
+		].map((category) => ({ category, threshold: "BLOCK_NONE" })),
+	});
 	for (let attempt = 0; attempt < 4; attempt += 1) {
 		if (shouldStop?.()) return result;
 		try {
-			const response = await fetch(geminiEndpoint(gemini.apiKey), {
+			const response = await fetch(geminiEndpoint(gemini.apiKey, VISION_MODEL), {
 				method: "POST",
 				headers: { "content-type": "application/json" },
 				body,
@@ -172,9 +232,18 @@ export async function geminiMatchBatch({
 						}[];
 					}
 				)?.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
-			for (const number of parseMatchNumbers(text)) {
+			const blocked = (
+				json as { promptFeedback?: { blockReason?: string } }
+			)?.promptFeedback?.blockReason;
+			if (blocked || text === "") {
+				console.warn("[gemini] no answer for this batch", blocked ?? "");
+				result.failed = true;
+				return result;
+			}
+			for (const number of matchedNumbers(text)) {
 				const id = order[number - 1];
-				if (id !== undefined) result.matches.push(id);
+				if (id !== undefined && !result.matches.includes(id))
+					result.matches.push(id);
 			}
 			return result;
 		} catch (error) {
