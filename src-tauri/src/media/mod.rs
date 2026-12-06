@@ -10,6 +10,7 @@ mod requested;
 mod response;
 mod session;
 mod sessioned;
+mod stored;
 mod stream;
 mod target;
 mod upstream;
@@ -198,7 +199,12 @@ async fn answer<R: Runtime>(
 			.get(header::RANGE)
 			.and_then(|value| value.to_str().ok())
 			.map(str::to_owned);
-		serve(app, decode_target(request.uri().path()), range, is_head).await
+		let path = request.uri().path();
+		if let Some(name) = stored::stored_name(path) {
+			stored::serve_stored(app, name, range, is_head).await
+		} else {
+			serve(app, decode_target(path), range, is_head).await
+		}
 	} else {
 		refused(StatusCode::METHOD_NOT_ALLOWED)
 	};

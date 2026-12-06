@@ -17,7 +17,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::upload::staged::StagedMedia;
 
-const DIRECTORY: &str = "received-archive";
+pub(crate) const DIRECTORY: &str = "received-archive";
 const MAX_RANGE: u64 = 8 * 1024 * 1024;
 
 fn text_error(error: impl ToString) -> String {
@@ -35,7 +35,7 @@ fn store_dir(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 /// A plain file name, never a path.
-fn checked_name(file_name: &str) -> Result<&str, String> {
+pub(crate) fn checked_name(file_name: &str) -> Result<&str, String> {
 	let valid = !file_name.is_empty()
 		&& file_name.len() <= 200
 		&& !file_name.starts_with('.')

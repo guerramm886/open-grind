@@ -9,7 +9,7 @@
 // whose file is gone are dropped from the list so they can be fetched again
 // or restored from a backup. The browser build keeps using OPFS.
 
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 
 import type { ByteSource } from "$lib/backup/zip";
 import { isWebServer } from "$lib/platform/os";
@@ -274,6 +274,7 @@ class ReceivedArchive {
 	#galleryDone = new Set<string>();
 	/** Copies to the gallery waiting to be written, one at a time. */
 	#galleryQueue: string[] = [];
+	#galleryQueued = new Set<string>();
 	#galleryRunning = false;
 	#entries = $state<Record<string, ArchivedEntry>>({});
 	#autoSave = $state<Record<string, true>>({});
@@ -341,8 +342,12 @@ class ReceivedArchive {
 							if (isWebServer())
 								setInterval(() => void this.#refreshFromStore(), 60_000);
 						});
-		if (typeof window !== "undefined")
-			window.addEventListener("pagehide", () => void this.#flushIndex());
+		if (typeof window !== "undefined") {
+			window.addEventListener("pagehide", () => this.#flushAll());
+			document.addEventListener("visibilitychange", () => {
+				if (document.visibilityState === "hidden") this.#flushAll();
+			});
+		}
 	}
 
 	/** Queue entries to add (or replace) in the durable index. */
@@ -448,6 +453,7 @@ class ReceivedArchive {
 
 	/** Every entry with a file in the native store (what a sync compares). */
 	storedEntries(): ArchivedEntry[] {
+		this.#flushAdopted();
 		return Object.values(this.#entries).filter((entry) =>
 			this.#stored.has(entry.fileName),
 		);
@@ -457,12 +463,32 @@ class ReceivedArchive {
 	 *  server by "Sincronizar"). */
 	adoptStored(entry: ArchivedEntry, size: number): void {
 		this.#stored.set(entry.fileName, size);
-		if (this.#entries[entry.id]) return;
+		if (this.#entries[entry.id] || this.#adopted.has(entry.id)) return;
 		const adopted = { ...entry, inGallery: false };
-		this.#entries = { ...this.#entries, [entry.id]: adopted };
-		this.#persistManifest();
+		// Shown in a batch: thousands arriving one by one used to rebuild the
+		// whole list (and every count) once per file, slowing the whole app.
+		this.#adopted.set(entry.id, adopted);
 		this.#indexPut(adopted);
-		this.#queueGallery(entry.id);
+		this.#adoptTimer ??= setTimeout(() => this.#flushAdopted(), 700);
+	}
+
+	/** Arrived but not listed yet (see adoptStored). */
+	#adopted = new Map<string, ArchivedEntry>();
+	#adoptTimer: ReturnType<typeof setTimeout> | null = null;
+
+	#flushAdopted(): void {
+		if (this.#adoptTimer !== null) {
+			clearTimeout(this.#adoptTimer);
+			this.#adoptTimer = null;
+		}
+		if (this.#adopted.size === 0) return;
+		const batch = [...this.#adopted.values()];
+		this.#adopted.clear();
+		const next = { ...this.#entries };
+		for (const entry of batch) if (!next[entry.id]) next[entry.id] = entry;
+		this.#entries = next;
+		this.#persistManifest();
+		for (const entry of batch) this.#queueGallery(entry.id);
 	}
 
 	/** Hidden by default; the folders show only when asked for. */
@@ -501,6 +527,7 @@ class ReceivedArchive {
 	 * Returns false when there is no stored copy to use.
 	 */
 	async copyToGallery(id: string): Promise<boolean> {
+		if (this.#adopted.has(id)) this.#flushAdopted();
 		const entry = this.#entries[id];
 		if (!entry || !this.#native || !this.#stored.has(entry.fileName))
 			return false;
@@ -530,7 +557,8 @@ class ReceivedArchive {
 
 	#queueGallery(id: string): void {
 		if (!this.#native || this.#galleryDone.has(id)) return;
-		if (this.#galleryQueue.includes(id)) return;
+		if (this.#galleryQueued.has(id)) return;
+		this.#galleryQueued.add(id);
 		this.#galleryQueue.push(id);
 		if (!this.#galleryRunning) void this.#drainGallery();
 	}
@@ -551,6 +579,7 @@ class ReceivedArchive {
 		};
 		try {
 			for (let id = this.#galleryQueue.shift(); id; id = this.#galleryQueue.shift()) {
+				this.#galleryQueued.delete(id);
 				const entry = this.#entries[id];
 				if (
 					!entry ||
@@ -568,12 +597,18 @@ class ReceivedArchive {
 						contentType: entry.contentType || null,
 					});
 					this.#galleryDone.add(id);
-					if (++unsaved >= 25) persist();
+					if (++unsaved >= 100) persist();
 				} catch (error) {
 					console.error("[received-archive] gallery copy failed", error);
 				}
-				// Let the app breathe between files.
-				await new Promise((resolve) => setTimeout(resolve, 30));
+				// Let the app breathe between files: copy only while the screen
+				// is idle, so scrolling and opening chats come first.
+				await new Promise((resolve) => setTimeout(resolve, 120));
+				await new Promise<void>((resolve) => {
+					if (typeof requestIdleCallback === "function")
+						requestIdleCallback(() => resolve(), { timeout: 2000 });
+					else resolve();
+				});
 			}
 		} finally {
 			if (unsaved > 0) persist();
@@ -691,12 +726,31 @@ class ReceivedArchive {
 		}
 	}
 
+	/** Written a moment later, once for a burst of changes (the whole list is
+	 *  thousands of entries); also right away when the app is left. */
+	#manifestTimer: ReturnType<typeof setTimeout> | null = null;
+
 	#persistManifest(): void {
+		this.#manifestTimer ??= setTimeout(() => this.#writeManifest(), 1000);
+	}
+
+	#writeManifest(): void {
+		if (this.#manifestTimer !== null) {
+			clearTimeout(this.#manifestTimer);
+			this.#manifestTimer = null;
+		}
 		try {
 			localStorage.setItem(MANIFEST_KEY, JSON.stringify(this.#entries));
 		} catch {
 			/* storage full or unavailable */
 		}
+	}
+
+	/** Write everything pending now (leaving the app). */
+	#flushAll(): void {
+		this.#flushAdopted();
+		if (this.#manifestTimer !== null) this.#writeManifest();
+		void this.#flushIndex();
 	}
 
 	#persistAutoSave(): void {
@@ -711,7 +765,7 @@ class ReceivedArchive {
 	}
 
 	isArchived(id: string): boolean {
-		return this.#entries[id] !== undefined;
+		return this.#entries[id] !== undefined || this.#adopted.has(id);
 	}
 
 	isSaving(id: string): boolean {
@@ -719,7 +773,7 @@ class ReceivedArchive {
 	}
 
 	entry(id: string): ArchivedEntry | undefined {
-		return this.#entries[id];
+		return this.#entries[id] ?? this.#adopted.get(id);
 	}
 
 	// Saved items grouped by chat, worked out once per change of the list
@@ -799,10 +853,17 @@ class ReceivedArchive {
 
 	/** Every archived item, newest first. */
 	get all(): ArchivedEntry[] {
-		return Object.values(this.#entries).sort(
-			(a, b) => b.savedAt - a.savedAt,
-		);
+		const entries = this.#entries;
+		if (this.#allCache?.from !== entries)
+			this.#allCache = {
+				from: entries,
+				list: Object.values(entries).sort((a, b) => b.savedAt - a.savedAt),
+			};
+		return this.#allCache.list.slice();
 	}
+
+	#allCache: { from: Record<string, ArchivedEntry>; list: ArchivedEntry[] } | null =
+		null;
 
 	/** People who have archived media, newest-saved first, with their details. */
 	savedPeople(): (ArchivedPerson & {
@@ -966,6 +1027,7 @@ class ReceivedArchive {
 	}
 
 	async remove(id: string): Promise<void> {
+		if (this.#adopted.has(id)) this.#flushAdopted();
 		const entry = this.#entries[id];
 		if (!entry) return;
 		try {
@@ -1014,6 +1076,7 @@ class ReceivedArchive {
 	 * out, so nothing of theirs is kept.
 	 */
 	async forget(conversationId: string): Promise<void> {
+		this.#flushAdopted();
 		const ids = Object.values(this.#entries)
 			.filter((entry) => entry.conversationId === conversationId)
 			.map((entry) => entry.id);
@@ -1032,6 +1095,7 @@ class ReceivedArchive {
 
 	/** The stored file itself (for backups), or null if it cannot be read. */
 	async file(id: string): Promise<ByteSource | null> {
+		if (this.#adopted.has(id)) this.#flushAdopted();
 		await this.ready;
 		const entry = this.#entries[id];
 		if (!entry) return null;
@@ -1075,14 +1139,30 @@ class ReceivedArchive {
 		return true;
 	}
 
+	/**
+	 * Address the page can load a saved photo from directly (the app serves
+	 * it from its own store), without copying the bytes through the bridge.
+	 * Only for photos in the app; null otherwise (use objectUrl).
+	 */
+	directUrl(id: string): string | null {
+		if (!this.#native || isWebServer()) return null;
+		const entry = this.entry(id);
+		if (!entry || entry.kind !== "image" || !this.#stored.has(entry.fileName))
+			return null;
+		return convertFileSrc(`s${entry.fileName}`, "ogmedia");
+	}
+
 	/** Object URL for the locally stored copy, or null if it cannot be read. */
 	async objectUrl(id: string): Promise<string | null> {
+		if (this.#adopted.has(id)) this.#flushAdopted();
 		const cached = this.#urls.get(id);
 		if (cached) return cached;
 		const entry = this.#entries[id];
 		if (!entry) return null;
 		try {
 			await this.ready;
+			const direct = this.directUrl(id);
+			if (direct) return direct;
 			let blob: Blob | null;
 			if (this.#native) {
 				const size = this.#stored.get(entry.fileName);
