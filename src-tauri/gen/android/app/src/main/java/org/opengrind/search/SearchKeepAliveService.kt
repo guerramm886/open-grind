@@ -110,7 +110,7 @@ class SearchKeepAliveService : Service() {
 					.notify(NOTIFICATION_ID, ongoing(context, newText))
 				return
 			}
-			context.startForegroundService(Intent(context, SearchKeepAliveService::class.java))
+			ContextCompat.startForegroundService(context, Intent(context, SearchKeepAliveService::class.java))
 		}
 
 		fun release(

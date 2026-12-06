@@ -62,7 +62,7 @@ object AddonLaunchCheck {
 		} else {
 			@Suppress("DEPRECATION")
 			packageManager.getPackageInfo(addonPackage, 0)
-		}.longVersionCode
+		}.let { androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(it) }
 	} catch (e: PackageManager.NameNotFoundException) {
 		null
 	}

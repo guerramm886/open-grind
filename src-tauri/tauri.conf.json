@@ -78,7 +78,7 @@
 		},
 		"android": {
 			"autoIncrementVersionCode": false,
-			"minSdkVersion": 28,
+			"minSdkVersion": 24,
 			"versionCode": 20610000
 		}
 	}

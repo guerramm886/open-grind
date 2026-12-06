@@ -19,7 +19,7 @@ object InstallProbe {
 		context: Context,
 		target: String,
 	): InstallGate.Verdict = InstallGate.decide(
-		signerSha256 = soleSignerOf(installedSigningInfo(context)),
+		signerSha256 = installedSigner(context),
 		target = target,
 		targetSigner = InstallGate.TargetSigner.of(
 			context.packageManager.checkSignatures(context.packageName, target),
@@ -88,8 +88,17 @@ object InstallProbe {
 			info.versionCode.toLong()
 		}
 
-	private fun installedSigningInfo(context: Context): SigningInfo? =
-		infoOf(context, context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)?.signingInfo
+	private fun installedSigner(context: Context): String? =
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+			soleSignerOf(infoOf(context, context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)?.signingInfo)
+		} else {
+			// Android 7–8: no SigningInfo; the old signatures list holds the same cert.
+			@Suppress("DEPRECATION")
+			infoOf(context, context.packageName, PackageManager.GET_SIGNATURES)
+				?.signatures
+				?.singleOrNull()
+				?.let { sha256Hex(it.toByteArray()) }
+		}
 
 	private fun installerOf(
 		context: Context,

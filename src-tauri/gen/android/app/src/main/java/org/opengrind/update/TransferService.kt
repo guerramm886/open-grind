@@ -116,7 +116,8 @@ class TransferService : Service() {
 			transfer: Transfer,
 		) {
 			holds.begin(transfer)
-			context.startForegroundService(
+			ContextCompat.startForegroundService(
+				context,
 				Intent(context, TransferService::class.java)
 					.putExtra(EXTRA_TITLE, transfer.title.name)
 					.putExtra(EXTRA_ADDON_PACKAGE, transfer.addonPackage),

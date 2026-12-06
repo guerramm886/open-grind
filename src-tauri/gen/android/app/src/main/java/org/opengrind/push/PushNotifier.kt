@@ -88,6 +88,8 @@ object PushNotifier {
 		start(activity, appNotificationIntents(activity))
 
 	fun createChannels(context: Context) {
+		// Android 7 has no channels; notifications work without them.
+		if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O) return
 		val manager = context.getSystemService(NotificationManager::class.java)
 		manager.createNotificationChannel(
 			NotificationChannel(
