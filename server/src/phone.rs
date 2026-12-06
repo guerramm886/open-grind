@@ -229,9 +229,27 @@ pub fn sync_status() -> serde_json::Value {
 	})
 }
 
-/// For the phones: is there a newer request?
-pub async fn sync_request() -> Json<serde_json::Value> {
-	Json(sync_status())
+/// For the phones: is there a newer request? Also which Grindr account this
+/// server is signed in to, so a phone shares crossed people and phrases only
+/// when it is the same account (photos and videos go either way).
+pub async fn sync_request(State(app): State<App>) -> Json<serde_json::Value> {
+	let mut status = sync_status();
+	status["profileId"] = crate::autosave::our_profile_id(&app)
+		.map_or(serde_json::Value::Null, |id| serde_json::Value::String(id.to_string()));
+	Json(status)
+}
+
+/// For the "Baúl" page: the key to put in the QR, and this server's account.
+pub async fn vault_key(State(app): State<App>) -> Json<serde_json::Value> {
+	Json(serde_json::json!({
+		"key": app.gate.vault_key(),
+		"profileId": crate::autosave::our_profile_id(&app).map(|id| id.to_string()),
+	}))
+}
+
+/// A phone that scanned the QR checks the key works.
+pub async fn vault_hello() -> Json<serde_json::Value> {
+	Json(serde_json::json!({ "ok": true, "name": "Martins Grindr" }))
 }
 
 /// Everything kept here: the web version's own saves and the phone's.
@@ -365,9 +383,19 @@ pub async fn get_item(State(app): State<App>, Path(file_name): Path<String>) -> 
 		Ok(path) => path,
 		Err(error) => return (StatusCode::BAD_REQUEST, error).into_response(),
 	};
-	let file = match tokio::fs::File::open(&path).await {
+	let mut file = match tokio::fs::File::open(&path).await {
 		Ok(file) => file,
 		Err(_) => return (StatusCode::NOT_FOUND, "no está").into_response(),
+	};
+	// The real type, so the "Baúl" page can show it (the phone ignores it).
+	let content_type = {
+		use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
+		let mut head = [0u8; 16];
+		let read = file.read(&mut head).await.unwrap_or(0);
+		if file.seek(std::io::SeekFrom::Start(0)).await.is_err() {
+			return fail("no se pudo leer el archivo");
+		}
+		crate::media::sniff(&head[..read])
 	};
 	// The size goes along, so a cut transfer fails instead of arriving short.
 	let length = match file.metadata().await {
@@ -387,8 +415,9 @@ pub async fn get_item(State(app): State<App>, Path(file_name): Path<String>) -> 
 		}
 	});
 	Response::builder()
-		.header("content-type", "application/octet-stream")
+		.header("content-type", content_type)
 		.header("content-length", length)
+		.header("cache-control", "private, max-age=86400")
 		.body(Body::from_stream(stream))
 		.unwrap_or_else(|error| fail(error))
 }

@@ -122,4 +122,9 @@
 	{#if problem}
 		<p class="text-xs text-destructive">{problem}</p>
 	{/if}
+	<a
+		href="/baul"
+		class="flex h-11 w-full items-center justify-center rounded-full bg-secondary text-sm font-medium"
+		>Abrir el Baúl (fotos y videos por persona, y QR para otro celular)</a
+	>
 </Item.Root>

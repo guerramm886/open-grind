@@ -14,11 +14,35 @@ use crate::App;
 
 const COOKIE: &str = "og_access";
 const SALT: &str = "access-salt";
+const VAULT: &str = "vault-key";
 
 pub struct Gate {
 	/// The cookie value that lets a browser in; `None` = no password set.
 	token: Option<String>,
 	password: Option<String>,
+	/// The "baúl" key: a phone with another Grindr account that scanned the
+	/// QR gets only the saved photos and videos with it, never the rest of
+	/// this server (its Grindr session, settings, chats).
+	vault: String,
+}
+
+/// What the vault key opens: the list of saved photos/videos, each file, and
+/// sending one more. Nothing else.
+fn vault_path(path: &str) -> bool {
+	path == "/api/sync/manifest"
+		|| path == "/api/vault/hello"
+		|| path.strip_prefix("/api/sync/item/").is_some_and(|rest| !rest.is_empty() && !rest.contains('/'))
+}
+
+fn new_vault_key(store: &Store) -> String {
+	if let Some(key) = store.load_secret::<String>(VAULT) {
+		return key;
+	}
+	let mut bytes = vec![0u8; 24];
+	getrandom::fill(&mut bytes).expect("no randomness");
+	let key = hex(&bytes);
+	store.save_secret(VAULT, &key);
+	key
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -28,9 +52,10 @@ fn hex(bytes: &[u8]) -> String {
 impl Gate {
 	pub fn new(store: &Store, password: Option<String>) -> Self {
 		let password = password.filter(|p| !p.is_empty());
+		let vault = new_vault_key(store);
 		let Some(password) = password else {
 			tracing::warn!("[gate] no OG_PASSWORD: the page is open to anyone who reaches it");
-			return Self { token: None, password: None };
+			return Self { token: None, password: None, vault };
 		};
 		let salt = store.load_secret::<Vec<u8>>(SALT).unwrap_or_else(|| {
 			let mut salt = vec![0u8; 32];
@@ -44,7 +69,22 @@ impl Gate {
 		Self {
 			token: Some(hex(&hasher.finalize())),
 			password: Some(password),
+			vault,
 		}
+	}
+
+	/// The key a phone gets from the QR.
+	pub fn vault_key(&self) -> &str {
+		&self.vault
+	}
+
+	/// A request carrying the vault key, for one of the vault's paths.
+	fn vault_lets_in(&self, headers: &HeaderMap, path: &str) -> bool {
+		vault_path(path)
+			&& headers
+				.get("x-og-vault")
+				.and_then(|v| v.to_str().ok())
+				.is_some_and(|sent| same(sent.as_bytes(), self.vault.as_bytes()))
 	}
 
 	fn lets_in(&self, headers: &HeaderMap) -> bool {
@@ -72,10 +112,20 @@ fn same(a: &[u8], b: &[u8]) -> bool {
 }
 
 pub async fn require(State(app): State<App>, request: Request, next: Next) -> Response {
+	let path = request.uri().path().to_owned();
+	let path = path.as_str();
+	// A vault key opens only the vault, even with no password set.
+	if request.headers().contains_key("x-og-vault") {
+		return if app.gate.vault_lets_in(request.headers(), path) {
+			next.run(request).await
+		} else {
+			tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+			StatusCode::UNAUTHORIZED.into_response()
+		};
+	}
 	if app.gate.lets_in(request.headers()) {
 		return next.run(request).await;
 	}
-	let path = request.uri().path();
 	if path.starts_with("/api/") || path.starts_with("/og-media/") {
 		StatusCode::UNAUTHORIZED.into_response()
 	} else {
@@ -127,4 +177,30 @@ pub async fn submit(State(app): State<App>, Form(login): Form<Login>) -> Respons
 		"{COOKIE}={token}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax"
 	);
 	([(header::SET_COOKIE, cookie)], Redirect::to("/")).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+	use super::vault_path;
+
+	#[test]
+	fn the_vault_key_opens_only_the_vault() {
+		assert!(vault_path("/api/sync/manifest"));
+		assert!(vault_path("/api/vault/hello"));
+		assert!(vault_path("/api/sync/item/abc.jpg"));
+		for path in [
+			"/api/storage",
+			"/api/invoke/session",
+			"/api/vault/key",
+			"/api/sync/request",
+			"/api/phone/settings",
+			"/api/sync/item/",
+			"/api/sync/item/a/b",
+			"/",
+			"/baul",
+			"/og-media/x",
+		] {
+			assert!(!vault_path(path), "{path}");
+		}
+	}
 }

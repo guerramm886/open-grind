@@ -53,7 +53,7 @@ pub async fn run(app: App) {
 	}
 }
 
-fn our_profile_id(app: &App) -> Option<u64> {
+pub fn our_profile_id(app: &App) -> Option<u64> {
 	app.client
 		.session_receiver()
 		.borrow()
@@ -109,7 +109,8 @@ fn crossed(app: &App) -> HashSet<u64> {
 	match web_value(app, "crossed-profiles-v1") {
 		Some(Value::Object(map)) => map
 			.iter()
-			.filter(|(_, v)| v.as_bool() == Some(true))
+			// `true` (older saves) or the time it was crossed (since 2.56).
+			.filter(|(_, v)| v.as_bool() == Some(true) || v.is_number())
 			.filter_map(|(k, _)| k.parse().ok())
 			.collect(),
 		_ => HashSet::new(),

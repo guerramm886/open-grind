@@ -165,6 +165,8 @@ async fn main() {
 		.route("/api/phone/settings", axum::routing::put(phone::settings))
 		.route("/api/sync/manifest", get(phone::manifest))
 		.route("/api/sync/request", get(phone::sync_request))
+		.route("/api/vault/key", get(phone::vault_key))
+		.route("/api/vault/hello", get(phone::vault_hello))
 		.route(
 			"/api/sync/item/:file_name",
 			get(phone::get_item).put(phone::put_item),
