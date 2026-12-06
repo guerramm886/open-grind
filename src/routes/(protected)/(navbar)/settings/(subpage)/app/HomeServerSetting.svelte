@@ -133,7 +133,9 @@
 			<p class="mt-2 text-2xs text-muted-foreground">
 				Compara lo guardado en el celular con lo de Home Assistant: sube al
 				servidor lo que le falta y trae al celular lo que falta acá. No trae
-				a las personas que cruzaste.
+				a las personas que cruzaste. Si Home Assistant tiene la misma cuenta
+				de Grindr que este celular, también sincroniza cruzados, frases
+				frecuentes y ajustes.
 			</p>
 			{#if homeServer.syncPhase === "comparing"}
 				<p class="mt-2 text-sm font-semibold">Comparando…</p>
@@ -160,6 +162,13 @@
 						? ` · ${homeServer.syncFailed} con error`
 						: ""}
 				</p>
+				{#if homeServer.syncPhase === "done" && homeServer.settingsSynced !== null}
+					<p class="mt-1 text-2xs text-muted-foreground">
+						{homeServer.settingsSynced
+							? "También se sincronizaron cruzados, frases y ajustes."
+							: "Home Assistant tiene otra cuenta de Grindr (o no inició sesión): solo fotos y videos."}
+					</p>
+				{/if}
 				{#if syncing}
 					<Button
 						size="sm"

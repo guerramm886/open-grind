@@ -245,6 +245,9 @@ class HomeServer {
 	downDone = $state(0);
 	syncFailed = $state(0);
 	syncProblem = $state<string | null>(null);
+	/** After the button: whether crossed people, phrases and settings went
+	 *  too (same account), or only photos and videos (null = not decided). */
+	settingsSynced = $state<boolean | null>(null);
 	#cancel = false;
 
 	get syncTotal(): number {
@@ -274,6 +277,7 @@ class HomeServer {
 		this.upTotal = this.upDone = this.downTotal = this.downDone = 0;
 		this.syncFailed = 0;
 		this.syncProblem = null;
+		this.settingsSynced = null;
 		const { url, password } = this;
 		try {
 			await receivedArchive.ready;
@@ -319,6 +323,16 @@ class HomeServer {
 				}
 				this.downDone += 1;
 			}
+
+			// The button also brings crossed people, phrases and settings, as
+			// the automatic copy does, when both use the same Grindr account.
+			if (!this.vault && !this.#cancel) {
+				try {
+					this.settingsSynced = await this.#syncSettings(url, password);
+				} catch (error) {
+					this.syncProblem = `Cruzados y frases: ${String(error)}`;
+				}
+			}
 			this.lastOk = Date.now();
 		} catch (error) {
 			this.syncProblem = String(error);
@@ -326,6 +340,39 @@ class HomeServer {
 			this.syncPhase = "done";
 			this.running = false;
 		}
+	}
+
+	/**
+	 * Crossed people and phrases, both ways with the web version, and the
+	 * settings copy: only when both use the same Grindr account (photos and
+	 * videos go whatever the account). Returns whether they were synced.
+	 */
+	async #syncSettings(url: string, password: string): Promise<boolean> {
+		if (!(await this.#sameAccount(url, password))) return false;
+		let sharedError: unknown = null;
+		try {
+			await syncShared("phone", phoneIo(url, password));
+		} catch (error) {
+			sharedError = error;
+			console.error("[home-server] shared settings", error);
+		}
+
+		const snapshot = settingsSnapshot();
+		const mark = fingerprint(snapshot);
+		if (localStorage.getItem(SENT_KEY) !== mark) {
+			await invoke("home_server_settings", {
+				url,
+				password,
+				settings: snapshot,
+			});
+			try {
+				localStorage.setItem(SENT_KEY, mark);
+			} catch {
+				/* sent again next time */
+			}
+		}
+		if (sharedError !== null) throw sharedError;
+		return true;
 	}
 
 	async sync(): Promise<void> {
@@ -387,31 +434,11 @@ class HomeServer {
 				}
 			}
 
-			// Crossed people and phrases, both ways with the web version, and
-			// the settings copy: only when both use the same Grindr account.
-			// Photos and videos (above) go whatever the account.
-			const same = !vault && (await this.#sameAccount(url, password));
-			if (same) {
+			if (!vault) {
 				try {
-					await syncShared("phone", phoneIo(url, password));
+					await this.#syncSettings(url, password);
 				} catch (error) {
 					lastError ??= error;
-					console.error("[home-server] shared settings", error);
-				}
-			}
-
-			const snapshot = settingsSnapshot();
-			const mark = fingerprint(snapshot);
-			if (same && localStorage.getItem(SENT_KEY) !== mark) {
-				await invoke("home_server_settings", {
-					url,
-					password,
-					settings: snapshot,
-				});
-				try {
-					localStorage.setItem(SENT_KEY, mark);
-				} catch {
-					/* sent again next time */
 				}
 			}
 
