@@ -30,6 +30,7 @@ mod predecessor;
 mod push_poll;
 mod scroll_phase;
 mod search_keepalive;
+mod video_shrink;
 mod state;
 mod storage;
 mod upload;
@@ -184,6 +185,7 @@ pub fn run() {
         .plugin(api::update::plugin())
         .plugin(app_settings::plugin())
         .plugin(search_keepalive::plugin())
+        .plugin(video_shrink::plugin())
         .plugin(media_picker::plugin())
         .manage(AppState {
             client: OnceLock::new(),
@@ -267,6 +269,7 @@ pub fn run() {
             app_settings::open_app_settings,
             search_keepalive::search_keepalive_hold,
             search_keepalive::search_keepalive_release,
+            video_shrink::shrink_video,
             media_picker::pick_android_media,
             appearance::backdrop_filter_renders,
             appearance::webview_engine,

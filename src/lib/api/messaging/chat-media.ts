@@ -1,3 +1,5 @@
+import { invoke } from "@tauri-apps/api/core";
+import { toast } from "svelte-sonner";
 import z from "zod";
 
 import { signedInProfileId } from "$lib/api/current-session";
@@ -39,7 +41,7 @@ export function chatMediaFailureMessage(error: unknown): string {
 	if (error instanceof UnsupportedChatMediaError) return error.message;
 	return (
 		uploadRefusalMessage({ error, limitLabel: CHAT_MEDIA_MAX_LABEL }) ??
-		"Couldn't upload photo or video"
+		"No se pudo subir la foto o el video"
 	);
 }
 
@@ -118,14 +120,59 @@ export type UploadedChatMedia = MediaUploadResponse & {
 	inspection: MediaFileInspection;
 };
 
-export async function uploadChatMediaFile(
+/** Short side above which a video is brought down to 1080p (a phone screen
+ *  shows no more), and the size from which it is made lighter anyway. */
+const MAX_SHORT_SIDE = 1080;
+const SHRINK_FROM_BYTES = 60 * 1024 * 1024;
+
+function needsShrinking(inspection: MediaFileInspection): boolean {
+	if (inspection.kind !== "video") return false;
+	const { width, height } = inspection;
+	const shortSide =
+		width !== undefined && height !== undefined ? Math.min(width, height) : 0;
+	return shortSide > MAX_SHORT_SIDE || inspection.size > SHRINK_FROM_BYTES;
+}
+
+/** A 4K or very heavy video, made 1080p (whole, never cut) on the phone. */
+async function shrunk(
 	media: PickedMedia,
+	inspection: MediaFileInspection,
+): Promise<{ media: PickedMedia; inspection: MediaFileInspection }> {
+	if (media.source !== "android" || !needsShrinking(inspection))
+		return { media, inspection };
+	const toastId = toast.loading("Achicando el video a 1080p…");
+	try {
+		const id = await invoke<string>("shrink_video", {
+			uri: media.uri.uri,
+			maxBytes: Math.floor(CHAT_MEDIA_MAX_BYTES * 0.9),
+		});
+		const small: PickedMedia = {
+			source: "staged",
+			id,
+			key: `${media.key}:1080`,
+			mimeType: VIDEO_CONTENT_TYPE,
+		};
+		const smallInspection = await inspectMediaFile(small);
+		toast.dismiss(toastId);
+		return { media: small, inspection: smallInspection };
+	} catch (error) {
+		toast.dismiss(toastId);
+		console.error("[chat-media] could not shrink the video", error);
+		// Still try the original if it fits.
+		if (inspection.size <= CHAT_MEDIA_MAX_BYTES) return { media, inspection };
+		throw error;
+	}
+}
+
+export async function uploadChatMediaFile(
+	picked: PickedMedia,
 	{ inspection: known }: { inspection?: MediaFileInspection } = {},
 ): Promise<UploadedChatMedia> {
-	const inspection = known ?? (await inspectMediaFile(media));
-	if (inspection.kind === "unsupported") {
+	const first = known ?? (await inspectMediaFile(picked));
+	if (first.kind === "unsupported") {
 		throw new UnsupportedChatMediaError();
 	}
+	const { media, inspection } = await shrunk(picked, first);
 	const contentType = uploadedContentType({ media, inspection });
 	const uploaded = await uploadChatMedia({
 		media,

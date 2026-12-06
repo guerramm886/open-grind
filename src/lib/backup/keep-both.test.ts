@@ -41,7 +41,9 @@ describe("keepBoth", () => {
 			{ crossed: JSON.stringify({ 1: 10 }), undone: null },
 			{ crossed: JSON.stringify({ 2: 20 }), undone: null },
 		);
-		expect(Object.keys(JSON.parse(merged.crossed))).toEqual(["1", "2"]);
+		expect(
+			Object.keys(JSON.parse(merged.crossed) as Record<string, number>),
+		).toEqual(["1", "2"]);
 	});
 
 	it("brings notes from the server to a new phone of the same account", () => {

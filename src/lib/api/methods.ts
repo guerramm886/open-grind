@@ -246,7 +246,7 @@ export function uploadRefusalMessage({
 }): string | null {
 	const kind = errorKindOf(error);
 	if (kind === "ContentTooLarge" || httpStatusOf(error) === 413) {
-		return `Larger than the ${limitLabel} limit`;
+		return `Es muy grande: Grindr acepta hasta ${limitLabel}`;
 	}
 	if (kind !== "Media") return null;
 	const detail = asAppError(error)?.message;
