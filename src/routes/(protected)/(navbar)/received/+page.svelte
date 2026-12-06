@@ -15,8 +15,13 @@
 	import ProgressiveBlur from "$lib/components/shared/ProgressiveBlur.svelte";
 	import { Button } from "$lib/components/ui/button";
 	import { Skeleton } from "$lib/components/ui/skeleton";
+	import { toast } from "svelte-sonner";
+
+	import { swipeDecisions } from "$lib/grid/swipe-decisions.svelte";
 	import { receivedArchive } from "$lib/received/archive.svelte";
 	import { archiveFavoriteAlbums } from "$lib/received/favorite-albums";
+	import { isWebServer } from "$lib/platform/os";
+	import { longPressHandlers } from "$lib/util/long-press";
 	import { observeIntersection } from "$lib/util/observe-intersection";
 	import {
 		headerClearStyle,
@@ -112,6 +117,59 @@
 			}
 		});
 	});
+
+	// Holding a tile: cross that person out (also when they blocked you and
+	// their page can't load), or only drop what was saved of them.
+	type Person = (typeof all)[number];
+	const here = isWebServer() ? "Home Assistant" : "este celular";
+	let menuFor = $state<Person | null>(null);
+	let confirming = $state<"cross" | "delete" | null>(null);
+	let busy = $state(false);
+	const menuSaved = $derived(
+		menuFor ? receivedArchive.archivedCount(menuFor.conversationId) : 0,
+	);
+
+	function openMenu(person: Person) {
+		confirming = null;
+		menuFor = person;
+	}
+
+	function closeMenu() {
+		if (busy) return;
+		menuFor = null;
+		confirming = null;
+	}
+
+	async function crossFromMenu() {
+		const person = menuFor;
+		if (!person || busy) return;
+		busy = true;
+		try {
+			// Same as the cross on their page: nothing of theirs is kept here.
+			await receivedArchive.forget(person.conversationId);
+			swipeDecisions.cross(person.profileId);
+			toast(`Cruzaste a ${person.name || "este perfil"}`);
+		} finally {
+			busy = false;
+			menuFor = null;
+			confirming = null;
+		}
+	}
+
+	async function deleteFromMenu() {
+		const person = menuFor;
+		if (!person || busy) return;
+		busy = true;
+		try {
+			const count = receivedArchive.archivedCount(person.conversationId);
+			await receivedArchive.forget(person.conversationId);
+			toast(`Borrados ${count} archivos de ${person.name || "este perfil"}`);
+		} finally {
+			busy = false;
+			menuFor = null;
+			confirming = null;
+		}
+	}
 
 	// Keep the scroll position when entering a profile and coming back, so the
 	// grid doesn't jump to the top. SvelteKit stores this with the history
@@ -382,8 +440,86 @@
 	</div>
 </main>
 
+{#if menuFor}
+	{@const person = menuFor}
+	<div
+		class="fixed inset-0 z-50 flex items-end justify-center bg-black/60"
+		role="presentation"
+		onclick={(event) => {
+			if (event.target === event.currentTarget) closeMenu();
+		}}
+	>
+		<div
+			class="mb-[max(env(safe-area-inset-bottom),1rem)] flex w-full max-w-120 flex-col gap-2 rounded-2xl bg-popover p-4"
+			role="dialog"
+			aria-modal="true"
+			aria-label="Opciones de {person.name || 'este perfil'}"
+		>
+			<p class="text-sm font-semibold">{person.name || "Este perfil"}</p>
+			<p class="text-xs text-muted-foreground">
+				{menuSaved > 0
+					? `${menuSaved} archivos guardados en ${here}.`
+					: `No hay nada guardado de esta persona en ${here}.`}
+			</p>
+			{#if confirming === null}
+				<button
+					type="button"
+					class="rounded-full bg-destructive px-4 py-2.5 text-sm font-semibold text-white"
+					onclick={() =>
+						menuSaved > 0 ? (confirming = "cross") : void crossFromMenu()}
+				>
+					Cruzar{menuSaved > 0 ? " y borrar lo guardado" : ""}
+				</button>
+				{#if menuSaved > 0}
+					<button
+						type="button"
+						class="rounded-full bg-secondary px-4 py-2.5 text-sm font-medium"
+						onclick={() => (confirming = "delete")}
+					>
+						Solo borrar lo guardado (sin cruzar)
+					</button>
+				{/if}
+			{:else}
+				<p class="rounded-xl bg-destructive/15 p-2.5 text-xs font-medium">
+					{confirming === "cross"
+						? `Cruzarla borra sus ${menuSaved} archivos de ${here}. `
+						: `Se borran sus ${menuSaved} archivos de ${here}. `}
+					{isWebServer()
+						? "La copia en Medios › Martins Grindr no se toca."
+						: "La copia de Home Assistant y la de la galería no se tocan."}
+				</p>
+				<button
+					type="button"
+					disabled={busy}
+					class="rounded-full bg-destructive px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-60"
+					onclick={() =>
+						void (confirming === "cross" ? crossFromMenu() : deleteFromMenu())}
+				>
+					{busy
+						? "Borrando…"
+						: confirming === "cross"
+							? "Cruzar y borrar"
+							: "Borrar"}
+				</button>
+			{/if}
+			<button
+				type="button"
+				disabled={busy}
+				class="rounded-full px-4 py-2 text-sm text-muted-foreground"
+				onclick={closeMenu}
+			>
+				Cancelar
+			</button>
+		</div>
+	</div>
+{/if}
+
 {#snippet tile(person: (typeof all)[number])}
 	{@const saved = receivedArchive.archivedCount(person.conversationId)}
+	<div
+		class="contents [-webkit-touch-callout:none] **:[-webkit-touch-callout:none]"
+		{...longPressHandlers(() => openMenu(person))}
+	>
 	<ProfileMiniCard
 		mediaHash={person.mediaHash}
 		imageSrc={fallbackPhotos[person.conversationId] ?? null}
@@ -435,4 +571,5 @@
 			{/if}
 		{/snippet}
 	</ProfileMiniCard>
+	</div>
 {/snippet}

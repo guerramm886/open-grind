@@ -6,6 +6,7 @@
 
 import { invoke, isTauri } from "@tauri-apps/api/core";
 
+import { signedInProfileId } from "$lib/api/current-session";
 import { isWebServer } from "$lib/platform/os";
 import { swipeDecisions } from "$lib/grid/swipe-decisions.svelte";
 import {
@@ -112,6 +113,28 @@ class HomeServer {
 			void this.sync();
 		} catch {
 			/* away from home: try again later */
+		}
+	}
+
+	/** Whether the server is signed in to the same Grindr account as this
+	 *  phone. A server from before 2.60 does not say: it was always the same
+	 *  account then. Signed out there, or another account: not the same. */
+	async #sameAccount(url: string, password: string): Promise<boolean> {
+		try {
+			const text = await invoke<string>("home_server_sync_status", {
+				url,
+				password,
+			});
+			const status = JSON.parse(text) as { profileId?: unknown };
+			if (!("profileId" in status)) return true;
+			const mine = await signedInProfileId().catch(() => null);
+			return (
+				mine !== null &&
+				typeof status.profileId === "string" &&
+				status.profileId === String(mine)
+			);
+		} catch {
+			return false;
 		}
 	}
 
@@ -345,17 +368,22 @@ class HomeServer {
 				}
 			}
 
-			// Crossed people and phrases, both ways with the web version.
-			try {
-				await syncShared("phone", phoneIo(url, password));
-			} catch (error) {
-				lastError ??= error;
-				console.error("[home-server] shared settings", error);
+			// Crossed people and phrases, both ways with the web version, and
+			// the settings copy: only when both use the same Grindr account.
+			// Photos and videos (above) go whatever the account.
+			const same = await this.#sameAccount(url, password);
+			if (same) {
+				try {
+					await syncShared("phone", phoneIo(url, password));
+				} catch (error) {
+					lastError ??= error;
+					console.error("[home-server] shared settings", error);
+				}
 			}
 
 			const snapshot = settingsSnapshot();
 			const mark = fingerprint(snapshot);
-			if (localStorage.getItem(SENT_KEY) !== mark) {
+			if (same && localStorage.getItem(SENT_KEY) !== mark) {
 				await invoke("home_server_settings", {
 					url,
 					password,

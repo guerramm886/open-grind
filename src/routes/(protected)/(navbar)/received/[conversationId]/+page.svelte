@@ -18,6 +18,7 @@
 	import UserAvatar from "$lib/components/profile/UserAvatar.svelte";
 	import ProgressiveBlur from "$lib/components/shared/ProgressiveBlur.svelte";
 	import { Skeleton } from "$lib/components/ui/skeleton";
+	import { otherParticipant } from "$lib/chat/conversation-id";
 	import { swipeDecisions } from "$lib/grid/swipe-decisions.svelte";
 	import { receivedArchive } from "$lib/received/archive.svelte";
 	import {
@@ -254,10 +255,17 @@
 		else crossUser();
 	}
 
+	// Whom the cross is for: the loaded profile, or (they blocked you, or the
+	// account is gone) the other id in the conversation's name.
+	const crossProfileId = $derived(
+		result?.profile?.profileId ??
+			otherParticipant(conversationId, data.ourProfileId),
+	);
+
 	function crossUser() {
 		confirmingCross = false;
-		const profileId = result?.profile?.profileId;
-		if (profileId === undefined) return;
+		const profileId = crossProfileId;
+		if (profileId === null) return;
 		// With nothing saved the cross loses nothing, so it can be undone.
 		if (savedCount === 0)
 			toast(`Cruzaste a ${result?.profile?.name || "este perfil"}`, {
@@ -499,7 +507,7 @@
 		<button
 			type="button"
 			aria-label="Cruzar"
-			disabled={!result?.profile}
+			disabled={crossProfileId === null}
 			class="flex size-9 shrink-0 items-center justify-center rounded-full border-2 border-destructive/70 bg-card/70 text-destructive transition active:scale-90 disabled:opacity-40"
 			onclick={askCross}
 		>
