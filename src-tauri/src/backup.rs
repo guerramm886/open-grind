@@ -102,19 +102,57 @@ pub async fn pick_backup_destination(
 		.map_err(text_error)?
 }
 
+/// What `write_backup_to_uri` did: the chosen file, plus the extra copy in
+/// Download/Martins Grindr when one was asked for.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WrittenBackup {
+	target: BackupTarget,
+	/// The phone copy (`None` when none was asked for).
+	phone_copy: Option<BackupTarget>,
+	/// Why the phone copy could not be made.
+	phone_copy_error: Option<String>,
+}
+
 /// Replace the contents of a file chosen earlier with the staged file `id`.
+/// With `phone_copy`, the same file is first also saved as a new file in
+/// Download/Martins Grindr, so a copy stays on the phone too.
 #[tauri::command]
 pub async fn write_backup_to_uri(
 	app: tauri::AppHandle,
 	id: String,
 	uri: String,
-) -> Result<BackupTarget, String> {
+	phone_copy: Option<String>,
+) -> Result<WrittenBackup, String> {
 	tauri::async_runtime::spawn_blocking(move || {
 		let staged = StagedMedia::of(&app).map_err(text_error)?;
 		let source = staged.path(&id).map_err(text_error)?;
+		let (copy, copy_error) = match phone_copy {
+			Some(name) => match platform::to_downloads(&app, &source, &clean_name(&name)) {
+				Ok(copy) => (Some(copy), None),
+				Err(error) => {
+					tracing::warn!("[backup] phone copy failed: {error}");
+					(None, Some(error))
+				}
+			},
+			None => (None, None),
+		};
 		let outcome = platform::write_to(&app, &source, &uri);
 		let _ = staged.discard(&id);
-		outcome
+		match outcome {
+			Ok(target) => Ok(WrittenBackup {
+				target,
+				phone_copy: copy,
+				phone_copy_error: copy_error,
+			}),
+			Err(error) => Err(match copy {
+				Some(copy) => format!(
+					"{error}. Igual quedó una copia en {} → {}",
+					copy.label, copy.name
+				),
+				None => error,
+			}),
+		}
 	})
 	.await
 	.map_err(text_error)?

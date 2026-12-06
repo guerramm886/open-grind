@@ -147,11 +147,26 @@ export type BackupDestination = "downloads" | "pick" | "update";
 
 type Close =
 	| { kind: "downloads"; fileName: string }
-	| { kind: "uri"; uri: string };
+	| { kind: "uri"; uri: string; phoneCopy: string | null };
+
+type Written = {
+	uri: string | null;
+	label: string;
+	name: string;
+	/** The extra copy left on the phone, in words. */
+	phoneCopy?: string | null;
+	phoneCopyError?: string | null;
+};
+
+type NativeWritten = {
+	target: NativeTarget;
+	phoneCopy: NativeTarget | null;
+	phoneCopyError: string | null;
+};
 
 type Sink = {
 	write: ZipSink;
-	close: (where: Close) => Promise<{ uri: string | null; label: string; name: string }>;
+	close: (where: Close) => Promise<Written>;
 	abort: () => Promise<void>;
 };
 
@@ -244,10 +259,17 @@ async function nativeSink(): Promise<Sink> {
 						id,
 						fileName: where.fileName,
 					})
-				: await invoke<NativeTarget>("write_backup_to_uri", {
+				: await invoke<NativeWritten>("write_backup_to_uri", {
 						id,
 						uri: where.uri,
-					});
+						phoneCopy: where.phoneCopy,
+					}).then((written) => ({
+						...written.target,
+						phoneCopy: written.phoneCopy
+							? `${written.phoneCopy.label} → ${written.phoneCopy.name}`
+							: null,
+						phoneCopyError: written.phoneCopyError,
+					}));
 		},
 		abort: () => discardStaged(id),
 	};
@@ -680,10 +702,13 @@ class Backup {
 					: {
 							kind: "uri",
 							uri: (chosen?.uri ?? previous?.uri) as string,
+							// A copy of the copy: it also stays on the phone.
+							phoneCopy: `backup-martins-grindr-${fileStamp(now)}.zip`,
 						},
 			);
 			finished = true;
-			this.#saveTarget({ ...written, updatedAt: now.getTime() });
+			const { phoneCopy, phoneCopyError, ...target } = written;
+			this.#saveTarget({ ...target, updatedAt: now.getTime() });
 			const megabytes = Math.max(1, Math.round(size / (1024 * 1024)));
 			const where = `${written.label} → ${written.name}`;
 			this.lastResult =
@@ -702,6 +727,12 @@ class Backup {
 					: "") +
 				(chatsIncomplete
 					? " Grindr cortó la descarga de chats antes de terminar; faltan algunos."
+					: "") +
+				(phoneCopy
+					? ` También quedó una copia en el teléfono: ${phoneCopy}.`
+					: "") +
+				(phoneCopyError
+					? ` No se pudo dejar la copia en el teléfono (${phoneCopyError}); hacé también «Nuevo backup en Descargas».`
 					: "");
 			toast.success(
 				destination === "update" ? "Backup actualizado" : "Backup listo",

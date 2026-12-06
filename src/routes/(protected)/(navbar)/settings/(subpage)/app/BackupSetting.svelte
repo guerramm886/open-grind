@@ -204,7 +204,15 @@
 					<b>Elegir dónde</b>: abre el selector de Android. Ahí podés
 					elegir Google Drive (con la app de Drive instalada y tu cuenta
 					de Gmail), otra carpeta, y cambiar el nombre. Si elegís un
-					archivo que ya existe, se reemplaza.
+					archivo que ya existe, se reemplaza. Además queda siempre una
+					copia en Descargas → Martins Grindr, en el teléfono: así el
+					backup está en los dos lugares.
+				</li>
+				<li>
+					<b>Para recuperarlo</b> (por ejemplo después de reinstalar):
+					"Restaurar backup" abre el mismo selector; ahí elegís Drive (o
+					Descargas → Martins Grindr) y el archivo. No hace falta iniciar
+					sesión en la app: usa la cuenta de Google del teléfono.
 				</li>
 			{/if}
 			<li>
