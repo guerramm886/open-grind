@@ -66,14 +66,20 @@ class PeerTransfer {
 		this.#cancel = true;
 	}
 
-	async receive(url: string, key: string): Promise<void> {
+	/** The address that answered, for the screen. */
+	connectedTo = $state<string | null>(null);
+
+	async receive(urls: string[], key: string): Promise<void> {
 		if (this.busy) return;
 		this.#cancel = false;
 		this.phase = "comparing";
 		this.total = this.done = this.failed = this.skippedCrossed = 0;
 		this.problem = null;
+		this.connectedTo = null;
 		try {
 			await receivedArchive.ready;
+			const url = await invoke<string>("peer_pick", { urls, key });
+			this.connectedTo = url;
 			const text = await invoke<string>("peer_manifest", { url, key });
 			const parsed = JSON.parse(text) as { entries?: unknown };
 			const all = (Array.isArray(parsed.entries) ? parsed.entries : [])
@@ -140,8 +146,8 @@ export function useScannedQr(text: string): string {
 	if (qr === null)
 		return "Ese QR no es de Martins Grindr. Usá el que muestra el otro celular («Mostrar mi QR») o el Baúl de Home Assistant.";
 	if (qr.kind === "phone") {
-		void peerTransfer.receive(qr.url, qr.key);
-		return "Conectado con el otro celular. Trayendo fotos y videos…";
+		void peerTransfer.receive(qr.urls, qr.key);
+		return "QR leído. Buscando al otro celular en la red…";
 	}
 	const error = homeServer.connectWithQr(text);
 	return error ?? "Conectado al Baúl de Home Assistant. Empieza a traer las fotos y videos.";

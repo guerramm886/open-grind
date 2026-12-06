@@ -11,6 +11,21 @@
 	const qrSvg = $derived(
 		peerTransfer.shareQr ? renderSVG(peerTransfer.shareQr, { border: 2 }) : null,
 	);
+	/** The addresses in this phone's QR, shown under it. */
+	const shareAddresses = $derived.by(() => {
+		if (!peerTransfer.shareQr) return [];
+		try {
+			const { u, a } = JSON.parse(peerTransfer.shareQr) as {
+				u?: string;
+				a?: string[];
+			};
+			return [u, ...(a ?? [])]
+				.filter((url): url is string => typeof url === "string")
+				.map((url) => url.replace(/^http:\/\//, ""));
+		} catch {
+			return [];
+		}
+	});
 	const percent = $derived(
 		peerTransfer.total === 0
 			? peerTransfer.phase === "done"
@@ -51,6 +66,9 @@
 				<div class="mx-auto mt-2 w-64 max-w-full rounded-lg bg-white p-2">
 					{@html qrSvg}
 				</div>
+				<p class="mt-2 text-center text-2xs text-muted-foreground">
+					Dirección: {shareAddresses.join(" · ")}
+				</p>
 				<p class="mt-2 text-2xs text-muted-foreground">
 					Dejá esta pantalla abierta hasta que el otro termine. El QR deja de
 					servir al tocar «Listo».
@@ -96,8 +114,29 @@
 				<p class="mt-2 text-sm">{message}</p>
 			{/if}
 			{#if peerTransfer.phase === "comparing"}
-				<p class="mt-2 text-sm font-semibold">Comparando…</p>
+				<p class="mt-2 text-sm font-semibold">
+					{peerTransfer.connectedTo
+						? "Comparando…"
+						: "Buscando al otro celular…"}
+				</p>
+			{:else if peerTransfer.phase === "done" && peerTransfer.connectedTo === null}
+				<p class="mt-2 text-sm font-semibold">No se encontró al otro celular</p>
+				<p class="mt-1 text-2xs text-muted-foreground">
+					Fijate que los dos estén en el mismo Wi-Fi, que el otro siga
+					mostrando el QR y que no tenga una VPN prendida. Si es un Wi-Fi
+					público, puede que no deje que los celulares se vean entre sí.
+				</p>
+				{#if peerTransfer.problem}
+					<p class="mt-1 text-2xs whitespace-pre-line text-destructive">
+						{peerTransfer.problem}
+					</p>
+				{/if}
 			{:else if peerTransfer.phase !== null}
+				{#if peerTransfer.connectedTo}
+					<p class="mt-2 text-2xs text-muted-foreground">
+						Conectado con {peerTransfer.connectedTo.replace(/^http:\/\//, "")}
+					</p>
+				{/if}
 				<p class="mt-2 text-sm font-semibold">
 					{#if peerTransfer.phase === "done"}
 						Listo · {peerTransfer.done - peerTransfer.failed} de {peerTransfer.total}
@@ -130,7 +169,9 @@
 					</Button>
 				{/if}
 				{#if peerTransfer.problem}
-					<p class="mt-1 text-2xs text-destructive">{peerTransfer.problem}</p>
+					<p class="mt-1 text-2xs whitespace-pre-line text-destructive">
+						{peerTransfer.problem}
+					</p>
 				{/if}
 			{/if}
 		</div>

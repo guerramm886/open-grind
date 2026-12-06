@@ -98,6 +98,7 @@ zbus = "5"
 android-native-keyring-store = "1.0.0"
 # Reads the EmbeddedSetup oauth_token cookie via android.webkit.CookieManager
 jni = "0.21"
+libc = "0.2"
 tauri-plugin-android-fs = "=28.2.2"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]

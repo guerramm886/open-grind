@@ -9,7 +9,7 @@
 //! manifest can be asked for, and nothing can be written or deleted.
 
 use std::collections::HashSet;
-use std::net::{IpAddr, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -121,12 +121,90 @@ fn decode(value: &str) -> Option<String> {
 	String::from_utf8(out).ok()
 }
 
-/// The phone's address on the Wi-Fi (no packet is sent).
-fn local_ip() -> Option<IpAddr> {
+/// The address the phone would use by default (no packet is sent).
+fn default_route_ip() -> Option<Ipv4Addr> {
 	let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
 	socket.connect("10.254.254.254:1").ok()?;
-	let ip = socket.local_addr().ok()?.ip();
-	(!ip.is_loopback() && !ip.is_unspecified()).then_some(ip)
+	match socket.local_addr().ok()?.ip() {
+		IpAddr::V4(ip) if !ip.is_loopback() && !ip.is_unspecified() => Some(ip),
+		_ => None,
+	}
+}
+
+/// Every IPv4 address of the phone, with its interface name.
+#[cfg(target_os = "android")]
+fn interface_ips() -> Vec<(String, Ipv4Addr)> {
+	let mut out = Vec::new();
+	// SAFETY: getifaddrs/freeifaddrs as documented; the list is only read
+	// between the two calls.
+	unsafe {
+		let mut head: *mut libc::ifaddrs = std::ptr::null_mut();
+		if libc::getifaddrs(&mut head) != 0 {
+			return out;
+		}
+		let mut current = head;
+		while !current.is_null() {
+			let entry = &*current;
+			if !entry.ifa_addr.is_null()
+				&& i32::from((*entry.ifa_addr).sa_family) == libc::AF_INET
+			{
+				let address = &*(entry.ifa_addr as *const libc::sockaddr_in);
+				let ip = Ipv4Addr::from(u32::from_be(address.sin_addr.s_addr));
+				let name = std::ffi::CStr::from_ptr(entry.ifa_name)
+					.to_string_lossy()
+					.into_owned();
+				out.push((name, ip));
+			}
+			current = entry.ifa_next;
+		}
+		libc::freeifaddrs(head);
+	}
+	out
+}
+
+#[cfg(not(target_os = "android"))]
+fn interface_ips() -> Vec<(String, Ipv4Addr)> {
+	Vec::new()
+}
+
+/// Lower is tried first: Wi-Fi, then a hotspot this phone shares, then the
+/// rest; mobile data and VPNs last (the other phone can rarely reach those).
+fn interface_rank(name: &str) -> u8 {
+	let name = name.to_ascii_lowercase();
+	if name.starts_with("wlan") {
+		0
+	} else if name.starts_with("swlan") || name.starts_with("ap") || name.contains("softap") {
+		1
+	} else if name.starts_with("eth") || name.starts_with("rndis") || name.starts_with("usb") {
+		2
+	} else if name.starts_with("rmnet") || name.starts_with("ccmni") || name.starts_with("tun") || name.starts_with("ppp") {
+		4
+	} else {
+		3
+	}
+}
+
+/// Addresses to put in the QR, best first.
+fn candidate_ips() -> Vec<Ipv4Addr> {
+	let mut ranked: Vec<(u8, Ipv4Addr)> = interface_ips()
+		.into_iter()
+		.filter(|(_, ip)| !ip.is_loopback() && !ip.is_unspecified() && !ip.is_link_local())
+		.map(|(name, ip)| (interface_rank(&name), ip))
+		.collect();
+	if let Some(ip) = default_route_ip() {
+		if !ranked.iter().any(|(_, known)| *known == ip) {
+			ranked.push((3, ip));
+		}
+	}
+	ranked.sort_by_key(|(rank, ip)| (*rank, !ip.is_private()));
+	let mut out: Vec<Ipv4Addr> = Vec::new();
+	for (_, ip) in ranked {
+		if !out.contains(&ip) {
+			out.push(ip);
+		}
+	}
+	out.truncate(4);
+	out
 }
 
 // ------------------------------------------------------------ sharing side
@@ -162,9 +240,10 @@ pub async fn peer_share_start(app: AppHandle, manifest: String) -> Result<String
 				.collect()
 		})
 		.unwrap_or_default();
-	let ip = local_ip().ok_or_else(|| {
-		"no se encontró la red Wi-Fi: conectá el celular a un Wi-Fi".to_owned()
-	})?;
+	let ips = candidate_ips();
+	if ips.is_empty() {
+		return Err("no se encontró la red Wi-Fi: conectá el celular a un Wi-Fi".to_owned());
+	}
 	let listener = TcpListener::bind("0.0.0.0:0").await.map_err(text)?;
 	let port = listener.local_addr().map_err(text)?.port();
 	let mut key = [0u8; 32];
@@ -176,10 +255,12 @@ pub async fn peer_share_start(app: AppHandle, manifest: String) -> Result<String
 		files,
 		last_seen: Mutex::new(std::time::Instant::now()),
 	});
+	let urls: Vec<String> = ips.iter().map(|ip| format!("http://{ip}:{port}")).collect();
 	let qr = serde_json::json!({
 		"og": "baul",
 		"t": "cel",
-		"u": format!("http://{ip}:{port}"),
+		"u": urls[0],
+		"a": &urls[1..],
 		"k": hex(&key),
 	})
 	.to_string();
@@ -276,7 +357,9 @@ async fn serve(mut stream: TcpStream, app: &AppHandle, share: &Share) -> std::io
 		*seen = std::time::Instant::now();
 	}
 
-	let body = if path == "/m" {
+	let body = if path == "/h" {
+		b"ok".to_vec()
+	} else if path == "/m" {
 		share.manifest.clone()
 	} else if let Some(name) = path.strip_prefix("/i/").and_then(decode) {
 		if !share.files.contains(&name) {
@@ -301,8 +384,13 @@ async fn serve(mut stream: TcpStream, app: &AppHandle, share: &Share) -> std::io
 // ---------------------------------------------------------- receiving side
 
 fn client() -> Result<wreq::Client, String> {
+	client_with(Duration::from_secs(10))
+}
+
+fn client_with(connect: Duration) -> Result<wreq::Client, String> {
 	wreq::Client::builder()
-		.connect_timeout(Duration::from_secs(10))
+		.no_proxy()
+		.connect_timeout(connect)
 		.read_timeout(Duration::from_secs(120))
 		.build()
 		.map_err(text)
@@ -318,14 +406,24 @@ fn base(url: &str) -> Result<String, String> {
 }
 
 async fn fetch(url: &str, key: &[u8; 32], path: &str) -> Result<Vec<u8>, String> {
-	let response = client()?
+	fetch_with(&client()?, url, key, path).await
+}
+
+async fn fetch_with(
+	client: &wreq::Client,
+	url: &str,
+	key: &[u8; 32],
+	path: &str,
+) -> Result<Vec<u8>, String> {
+	let response = client
 		.get(format!("{}{path}", base(url)?))
 		.header(AUTH_HEADER, auth_token(key))
 		.send()
 		.await
-		.map_err(|_| {
-			"no se pudo conectar con el otro celular: ¿están en el mismo Wi-Fi y sigue mostrando el QR?"
-				.to_owned()
+		.map_err(|error| {
+			format!(
+				"no se pudo conectar con el otro celular ({url}): ¿están en el mismo Wi-Fi y sigue mostrando el QR? [{error}]"
+			)
 		})?;
 	let status = response.status();
 	if !status.is_success() {
@@ -337,6 +435,26 @@ async fn fetch(url: &str, key: &[u8; 32], path: &str) -> Result<Vec<u8>, String>
 	}
 	let sealed = response.bytes().await.map_err(text)?;
 	open(key, path, &sealed)
+}
+
+/// Of the addresses in the QR, the first one that answers.
+#[tauri::command]
+pub async fn peer_pick(urls: Vec<String>, key: String) -> Result<String, String> {
+	let key = key_from_hex(&key)?;
+	let client = client_with(Duration::from_secs(4))?;
+	let mut problems = Vec::new();
+	for url in urls.iter().take(6) {
+		match fetch_with(&client, url, &key, "/h").await {
+			Ok(body) if body == b"ok" => return Ok(url.clone()),
+			Ok(_) => problems.push(format!("{url}: respuesta rara")),
+			Err(error) => problems.push(error),
+		}
+	}
+	Err(if problems.is_empty() {
+		"el QR no trae ninguna dirección".to_owned()
+	} else {
+		problems.join("\n")
+	})
 }
 
 /// The other phone's manifest (`{"entries":[…]}`), as JSON text.

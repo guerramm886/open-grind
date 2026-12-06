@@ -300,6 +300,7 @@ pub fn run() {
             home_server::home_server_get_item,
             peer::peer_share_start,
             peer::peer_share_stop,
+            peer::peer_pick,
             peer::peer_manifest,
             peer::peer_get_item,
         ])
