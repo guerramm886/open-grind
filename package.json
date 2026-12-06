@@ -71,6 +71,7 @@
 		"@tauri-apps/plugin-os": "~2.3.2",
 		"brace-expansion": "^5.0.12",
 		"date-fns": "^4.1.0",
+		"jsqr": "^1.4.0",
 		"paneforge": "^1.0.2",
 		"photoswipe": "^5.4.4",
 		"postcss": "^8.5.24",

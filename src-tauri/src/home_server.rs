@@ -6,7 +6,24 @@
 use std::time::Duration;
 
 use tauri::AppHandle;
-use wreq::{Client, Response};
+use wreq::{Client, RequestBuilder, Response};
+
+/// A phone connected with the Baúl QR keeps `vault:<key>` instead of the
+/// add-on password: that key only lets it read the photos and videos.
+const VAULT_PREFIX: &str = "vault:";
+
+trait OgAuth {
+	fn og_auth(self, password: &str) -> Self;
+}
+
+impl OgAuth for RequestBuilder {
+	fn og_auth(self, password: &str) -> Self {
+		match password.strip_prefix(VAULT_PREFIX) {
+			Some(key) => self.header("x-og-vault", key.to_owned()),
+			None => self.header("x-og-password", password.to_owned()),
+		}
+	}
+}
 
 fn text(error: impl ToString) -> String {
 	error.to_string()
@@ -59,7 +76,7 @@ async fn checked(response: Response) -> Result<Response, String> {
 pub async fn home_server_list(url: String, password: String) -> Result<Vec<String>, String> {
 	let response = client()?
 		.get(format!("{}/api/phone/media", base(&url)?))
-		.header("x-og-password", password)
+		.og_auth(&password)
 		.send()
 		.await
 		.map_err(text)?;
@@ -93,7 +110,7 @@ pub async fn home_server_upload(
 	);
 	let response = client()?
 		.put(target)
-		.header("x-og-password", password)
+		.og_auth(&password)
 		.body(bytes)
 		.send()
 		.await
@@ -106,7 +123,7 @@ pub async fn home_server_upload(
 pub async fn home_server_manifest(url: String, password: String) -> Result<String, String> {
 	let response = client()?
 		.get(format!("{}/api/sync/manifest", base(&url)?))
-		.header("x-og-password", password)
+		.og_auth(&password)
 		.send()
 		.await
 		.map_err(text)?;
@@ -118,7 +135,7 @@ pub async fn home_server_manifest(url: String, password: String) -> Result<Strin
 pub async fn home_server_sync_status(url: String, password: String) -> Result<String, String> {
 	let response = client()?
 		.get(format!("{}/api/sync/request", base(&url)?))
-		.header("x-og-password", password)
+		.og_auth(&password)
 		.send()
 		.await
 		.map_err(text)?;
@@ -149,7 +166,7 @@ pub async fn home_server_put_item(
 	);
 	let response = client()?
 		.put(target)
-		.header("x-og-password", password)
+		.og_auth(&password)
 		.body(bytes)
 		.send()
 		.await
@@ -174,7 +191,7 @@ pub async fn home_server_get_item(
 	}
 	let response = client()?
 		.get(format!("{}/api/sync/item/{}", base(&url)?, encode(&file_name)))
-		.header("x-og-password", password)
+		.og_auth(&password)
 		.send()
 		.await
 		.map_err(text)?;
@@ -207,7 +224,7 @@ pub async fn home_server_get_item(
 pub async fn home_server_storage_get(url: String, password: String) -> Result<String, String> {
 	let response = client()?
 		.get(format!("{}/api/storage", base(&url)?))
-		.header("x-og-password", password)
+		.og_auth(&password)
 		.send()
 		.await
 		.map_err(text)?;
@@ -223,7 +240,7 @@ pub async fn home_server_storage_set(
 ) -> Result<(), String> {
 	let response = client()?
 		.post(format!("{}/api/storage", base(&url)?))
-		.header("x-og-password", password)
+		.og_auth(&password)
 		.header("content-type", "application/json")
 		.body(body)
 		.send()
@@ -241,7 +258,7 @@ pub async fn home_server_settings(
 ) -> Result<(), String> {
 	let response = client()?
 		.put(format!("{}/api/phone/settings", base(&url)?))
-		.header("x-og-password", password)
+		.og_auth(&password)
 		.header("content-type", "application/json")
 		.body(settings)
 		.send()

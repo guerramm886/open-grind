@@ -1,12 +1,42 @@
 <script lang="ts">
 	import { DEFAULT_URL, homeServer } from "$lib/backup/home-server.svelte";
+	import QrScanner from "$lib/components/QrScanner.svelte";
 	import { Button } from "$lib/components/ui/button";
 
 	let url = $state(homeServer.url);
-	let password = $state(homeServer.password);
+	// The Baúl key is not something to show or edit by hand.
+	let password = $state(homeServer.vault ? "" : homeServer.password);
 	const changed = $derived(
-		url.trim() !== homeServer.url || password !== homeServer.password,
+		password !== "" &&
+			(url.trim() !== homeServer.url || password !== homeServer.password),
 	);
+	let scanning = $state(false);
+	let qrMessage = $state<string | null>(null);
+
+	function startScan() {
+		qrMessage = null;
+		if (
+			homeServer.configured &&
+			!homeServer.vault &&
+			!confirm(
+				"Este celular ya está conectado con la clave del complemento (sube fotos y comparte cruzados). Con el QR del Baúl solo va a traer fotos y videos. ¿Seguir?",
+			)
+		)
+			return;
+		scanning = true;
+	}
+
+	function scanned(text: string) {
+		scanning = false;
+		const error = homeServer.connectWithQr(text);
+		if (error === null) {
+			url = homeServer.url;
+			password = "";
+			qrMessage = "Conectado al Baúl. Empieza a traer las fotos y videos.";
+		} else {
+			qrMessage = error;
+		}
+	}
 	const syncing = $derived(
 		homeServer.syncPhase === "up" || homeServer.syncPhase === "down",
 	);
@@ -30,7 +60,31 @@
 			el teléfono está en la misma red que esa PC.
 		</p>
 
-		<div class="mt-3 flex flex-col gap-2">
+		<div class="mt-3 rounded-lg bg-secondary p-3">
+			<Button size="sm" class="w-full" onclick={startScan}>
+				Escanear QR del Baúl
+			</Button>
+			<p class="mt-2 text-2xs text-muted-foreground">
+				Para otro celular, aunque tenga otra cuenta de Grindr: en Home
+				Assistant abrí el Baúl › «Conectar un celular» y escaneá ese QR. Así
+				este celular solo trae las fotos y videos (menos los de personas que
+				cruzaste acá). No sube nada, no borra nada y no toca tus cruzados ni
+				frases.
+			</p>
+			{#if homeServer.vault}
+				<p class="mt-2 text-sm font-semibold">
+					Conectado al Baúl de {homeServer.url}
+				</p>
+			{/if}
+			{#if qrMessage}
+				<p class="mt-2 text-sm">{qrMessage}</p>
+			{/if}
+		</div>
+
+		<p class="mt-3 text-2xs text-muted-foreground">
+			O con la clave del complemento (tu celular principal):
+		</p>
+		<div class="mt-2 flex flex-col gap-2">
 			<input
 				class="rounded-lg border bg-secondary px-3 py-2 text-sm"
 				type="url"
@@ -60,7 +114,7 @@
 					disabled={!homeServer.configured || homeServer.running}
 					onclick={() => void homeServer.sync()}
 				>
-					Copiar ahora
+					{homeServer.vault ? "Traer ahora" : "Copiar ahora"}
 				</Button>
 			</div>
 		</div>
@@ -147,4 +201,8 @@
 			</p>
 		{/if}
 	</div>
+
+	{#if scanning}
+		<QrScanner onResult={scanned} onClose={() => (scanning = false)} />
+	{/if}
 {/if}

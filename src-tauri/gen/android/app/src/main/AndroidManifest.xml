@@ -16,6 +16,9 @@
 	<!-- Voice notes recorded in the chat. -->
 	<uses-permission android:name="android.permission.RECORD_AUDIO" />
 	<uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+	<!-- Scanning the Baúl QR shown by Home Assistant (or another phone). -->
+	<uses-permission android:name="android.permission.CAMERA" />
+	<uses-feature android:name="android.hardware.camera" android:required="false" />
 
 	<queries>
 		<package android:name="org.opengrind.google_oauth" />

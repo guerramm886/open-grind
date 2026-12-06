@@ -15,6 +15,7 @@ import {
 } from "$lib/received/archive.svelte";
 import { settingAllowed } from "./backup.svelte";
 import { phoneIo, syncShared } from "./shared-settings.svelte";
+import { isVaultPassword, parseVaultQr, VAULT_PREFIX } from "./vault-qr";
 
 const CONFIG_KEY = "home-server-v1";
 const SENT_KEY = "home-server-settings-sent-v1";
@@ -93,7 +94,7 @@ class HomeServer {
 
 	/** The web version may ask every device to sync now. */
 	async #checkRequest(): Promise<void> {
-		if (!this.configured || this.running) return;
+		if (!this.configured || this.vault || this.running) return;
 		try {
 			const text = await invoke<string>("home_server_sync_status", {
 				url: this.url,
@@ -140,6 +141,22 @@ class HomeServer {
 
 	get configured(): boolean {
 		return this.available && this.url.trim() !== "" && this.password !== "";
+	}
+
+	/** Connected with the Baúl QR: this phone only brings photos and videos
+	 *  from the server; it sends nothing and shares no settings. */
+	get vault(): boolean {
+		return isVaultPassword(this.password);
+	}
+
+	/** Connect with the text of a scanned Baúl QR. Returns an error to show,
+	 *  or null when connected. */
+	connectWithQr(text: string): string | null {
+		const qr = parseVaultQr(text);
+		if (qr === null)
+			return "Ese QR no es el del Baúl de Martins Grindr. Abrí el Baúl en Home Assistant y tocá «Conectar un celular».";
+		this.configure(qr.url, VAULT_PREFIX + qr.key);
+		return null;
 	}
 
 	configure(url: string, password: string): void {
@@ -260,7 +277,7 @@ class HomeServer {
 			await receivedArchive.ready;
 			const server = await this.#serverEntries(url, password);
 			const phone = receivedArchive.storedEntries();
-			const up = phone
+			const up = (this.vault ? [] : phone)
 				.filter((entry) => !server.has(entry.id))
 				.sort((a, b) => a.savedAt - b.savedAt);
 			const down = this.#missingHere(server);
@@ -318,11 +335,11 @@ class HomeServer {
 		this.running = true;
 		this.sentThisPass = 0;
 		const { url, password } = this;
+		const vault = this.vault;
 		try {
 			await receivedArchive.ready;
 			const have = await this.#serverEntries(url, password);
-			const todo = receivedArchive
-				.storedEntries()
+			const todo = (vault ? [] : receivedArchive.storedEntries())
 				.filter((entry) => !have.has(entry.id))
 				// Oldest first, so the folders fill in the order things came.
 				.sort((a, b) => a.savedAt - b.savedAt);
@@ -371,7 +388,7 @@ class HomeServer {
 			// Crossed people and phrases, both ways with the web version, and
 			// the settings copy: only when both use the same Grindr account.
 			// Photos and videos (above) go whatever the account.
-			const same = await this.#sameAccount(url, password);
+			const same = !vault && (await this.#sameAccount(url, password));
 			if (same) {
 				try {
 					await syncShared("phone", phoneIo(url, password));
