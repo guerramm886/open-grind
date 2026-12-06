@@ -51,7 +51,8 @@
 	}
 
 	// Home Assistant (web on a PC): zoom like a pinch with the mouse wheel,
-	// double click or + / - / 0, and drag to move around a zoomed photo.
+	// double click or + / - / 0, and drag to move around a zoomed photo. On
+	// the phone: pinch and double tap (below).
 	const onPc = isWebServer();
 	let zoom = $state(1);
 	let panX = $state(0);
@@ -120,19 +121,172 @@
 	// that follows (which would change photo) is swallowed instead.
 	let swipedAway = false;
 
+	// On the phone: pinch with two fingers to zoom (the spot between the
+	// fingers stays put), drag with one to move around, double tap to zoom in
+	// or back out. Swiping to the next photo only works when not zoomed.
+	let viewerEl = $state<HTMLElement | null>(null);
+	let imgEl = $state<HTMLImageElement | null>(null);
+	let pinchFrom: {
+		distance: number;
+		zoom: number;
+		midX: number;
+		midY: number;
+		panX: number;
+		panY: number;
+	} | null = null;
+	let dragFrom: { x: number; y: number; panX: number; panY: number } | null =
+		null;
+	// This touch zoomed or moved a zoomed photo: it is not a swipe or a tap.
+	let gestureUsed = false;
+	let lastTapAt = 0;
+
+	const fingers = (event: TouchEvent) => [...event.touches];
+	function center(): { x: number; y: number } {
+		const box = viewerEl?.getBoundingClientRect();
+		return box
+			? { x: box.left + box.width / 2, y: box.top + box.height / 2 }
+			: { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+	}
+
+	/** Keep the zoomed photo covering the screen: no dragging it off. */
+	function clampPan() {
+		if (!imgEl || !viewerEl) return;
+		const limitX = Math.max(
+			0,
+			(imgEl.clientWidth * zoom - viewerEl.clientWidth) / 2,
+		);
+		const limitY = Math.max(
+			0,
+			(imgEl.clientHeight * zoom - viewerEl.clientHeight) / 2,
+		);
+		panX = Math.min(limitX, Math.max(-limitX, panX));
+		panY = Math.min(limitY, Math.max(-limitY, panY));
+	}
+
+	/** Zoom to `next`, keeping the screen point (x, y) on the same spot of
+	 *  the photo. */
+	function zoomAt(
+		next: number,
+		x: number,
+		y: number,
+		from = { zoom, panX, panY },
+	) {
+		const c = center();
+		const target = Math.min(6, Math.max(1, next));
+		// The photo point under (x, y), in unzoomed pixels from its center.
+		const qx = (x - c.x - from.panX) / from.zoom;
+		const qy = (y - c.y - from.panY) / from.zoom;
+		zoom = target;
+		panX = x - c.x - target * qx;
+		panY = y - c.y - target * qy;
+		if (zoom <= 1.01) resetZoom();
+		else clampPan();
+	}
+
 	function onTouchStart(event: TouchEvent) {
 		const touch = event.changedTouches[0];
-		touchX = touch?.clientX ?? null;
-		touchY = touch?.clientY ?? null;
-		swipedAway = false;
+		if (event.touches.length === 1) {
+			touchX = touch?.clientX ?? null;
+			touchY = touch?.clientY ?? null;
+			swipedAway = false;
+			gestureUsed = false;
+		}
+		if (current?.kind !== "image") return;
+		const [a, b] = fingers(event);
+		if (a && b) {
+			pinchFrom = {
+				distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY),
+				zoom,
+				midX: (a.clientX + b.clientX) / 2,
+				midY: (a.clientY + b.clientY) / 2,
+				panX,
+				panY,
+			};
+			dragFrom = null;
+			gestureUsed = true;
+		} else if (a && zoomed) {
+			dragFrom = { x: a.clientX, y: a.clientY, panX, panY };
+		}
 	}
+
+	function onTouchMove(event: TouchEvent) {
+		if (current?.kind !== "image") return;
+		const [a, b] = fingers(event);
+		if (a && b && pinchFrom && pinchFrom.distance > 0) {
+			const distance = Math.hypot(
+				a.clientX - b.clientX,
+				a.clientY - b.clientY,
+			);
+			const midX = (a.clientX + b.clientX) / 2;
+			const midY = (a.clientY + b.clientY) / 2;
+			// Zoom around where the pinch started, then follow the fingers.
+			zoomAt(
+				(pinchFrom.zoom * distance) / pinchFrom.distance,
+				pinchFrom.midX,
+				pinchFrom.midY,
+				pinchFrom,
+			);
+			if (zoomed) {
+				panX += midX - pinchFrom.midX;
+				panY += midY - pinchFrom.midY;
+				clampPan();
+			}
+		} else if (a && dragFrom && zoomed) {
+			const dx = a.clientX - dragFrom.x;
+			const dy = a.clientY - dragFrom.y;
+			if (Math.abs(dx) + Math.abs(dy) > 6) gestureUsed = true;
+			panX = dragFrom.panX + dx;
+			panY = dragFrom.panY + dy;
+			clampPan();
+		}
+	}
+
 	function onTouchEnd(event: TouchEvent) {
+		// One finger lifted from a pinch: keep moving with the other.
+		const [left] = fingers(event);
+		if (left && pinchFrom) {
+			pinchFrom = null;
+			dragFrom = zoomed
+				? { x: left.clientX, y: left.clientY, panX, panY }
+				: null;
+			return;
+		}
+		if (event.touches.length > 0) return;
+		pinchFrom = null;
+		dragFrom = null;
 		if (touchX === null || touchY === null) return;
 		const touch = event.changedTouches[0];
-		const dx = (touch?.clientX ?? touchX) - touchX;
-		const dy = (touch?.clientY ?? touchY) - touchY;
+		const endX = touch?.clientX ?? touchX;
+		const endY = touch?.clientY ?? touchY;
+		const dx = endX - touchX;
+		const dy = endY - touchY;
 		touchX = null;
 		touchY = null;
+		if (gestureUsed) {
+			// Not a tap on an edge either.
+			swipedAway = true;
+			return;
+		}
+		// Double tap: zoom in where tapped, or back out.
+		if (
+			current?.kind === "image" &&
+			Math.abs(dx) < 10 &&
+			Math.abs(dy) < 10
+		) {
+			const now = Date.now();
+			if (now - lastTapAt < 300) {
+				lastTapAt = 0;
+				swipedAway = true;
+				// The first tap's photo change is cancelled.
+				if (edgeTimer !== null) clearTimeout(edgeTimer);
+				edgeTimer = null;
+				if (zoomed) resetZoom();
+				else zoomAt(2.5, endX, endY);
+				return;
+			}
+			lastTapAt = now;
+		}
+		if (zoomed) return;
 		// A clearly horizontal swipe changes photo (same as tapping an edge);
 		// the gesture must be sideways enough not to be a tap or a scroll.
 		if (Math.abs(dx) < 55) return;
@@ -143,13 +297,21 @@
 
 	// Edge taps change photo too, but after a swipe the browser fires a trailing
 	// click on the edge we must ignore once, or the photo would advance twice.
+	// Waits a moment, in case this tap is the first of a double tap (zoom).
+	let edgeTimer: ReturnType<typeof setTimeout> | null = null;
 	function onEdgeTap(delta: number) {
 		if (swipedAway || panned) {
 			swipedAway = false;
 			panned = false;
+			if (edgeTimer !== null) clearTimeout(edgeTimer);
+			edgeTimer = null;
 			return;
 		}
-		go(delta);
+		if (edgeTimer !== null) clearTimeout(edgeTimer);
+		edgeTimer = setTimeout(() => {
+			edgeTimer = null;
+			if (!zoomed) go(delta);
+		}, onPc ? 0 : 300);
 	}
 
 	async function download() {
@@ -186,14 +348,18 @@
 <div
 	class={[
 		// Above the bottom bar (z-50), so the photo really is full screen.
-		"fixed inset-0 z-[60] flex items-center justify-center overflow-hidden bg-black/95",
+		// touch-none: the fingers zoom the photo, not the page.
+		"fixed inset-0 z-[60] flex touch-none items-center justify-center overflow-hidden bg-black/95",
 		{ "cursor-grab": zoomed },
 	]}
 	role="dialog"
 	aria-modal="true"
 	tabindex="-1"
+	bind:this={viewerEl}
 	ontouchstart={onTouchStart}
+	ontouchmove={onTouchMove}
 	ontouchend={onTouchEnd}
+	ontouchcancel={onTouchEnd}
 	onwheel={onWheel}
 	onpointerdown={onPointerDown}
 	onpointermove={onPointerMove}
@@ -280,6 +446,7 @@
 			></video>
 		{:else}
 			<img
+				bind:this={imgEl}
 				{src}
 				alt=""
 				class="max-h-full max-w-full object-contain select-none"
