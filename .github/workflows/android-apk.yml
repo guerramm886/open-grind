@@ -1,9 +1,8 @@
 name: android-apk
 
-# Builds the APK and SIGNS it in CI with a FIXED key committed to the repo
-# (ci/personal/keystore.jks.b64), so every build has the same signature and
-# installs over the previous one without uninstalling. The first run generates
-# the key and commits it; later runs reuse it.
+# Builds the APK and SIGNS it with the fixed RSA-4096 key from the repository
+# secrets (see "Signing key"), so every build installs over the previous one.
+# Up to 2.59 the key was an EC one committed here (ci/personal, now removed).
 on:
   push:
     branches: [orden-por-distancia]
@@ -50,13 +49,28 @@ jobs:
           path: fcm-source/app/build/outputs/apk/release/*-unsigned.apk
           if-no-files-found: error
           retention-days: 30
+  # The APK is only built when the signing key is in the secrets; otherwise
+  # this is skipped (the APK is built and signed on the PC instead).
+  signing-ready:
+    runs-on: ubuntu-latest
+    outputs:
+      ok: ${{ steps.check.outputs.ok }}
+    steps:
+      - id: check
+        env:
+          K: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          P: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$K" ] && [ -n "$P" ]; then echo "ok=yes" >> "$GITHUB_OUTPUT"
+          else echo "ok=no" >> "$GITHUB_OUTPUT"; echo "::notice::Sin la firma en los secretos: no se arma el APK acá."; fi
   build:
+    needs: signing-ready
+    if: needs.signing-ready.outputs.ok == 'yes'
     runs-on: ubuntu-latest
     timeout-minutes: 180
     env:
       OPEN_GRIND_ANDROID_ABI: aarch64
       KEYSTORE_DIR: ${{ github.workspace }}/../keystore
-      KEY_B64: ci/personal/keystore.jks.b64
       TZ: UTC
       LC_ALL: C
     steps:
@@ -67,36 +81,25 @@ jobs:
 
       # Runs first so the fixed key is committed quickly, even if a later push
       # cancels this run.
-      - name: Ensure a stable signing key
+      # Since 2.60 the APK is signed with an RSA-4096 key kept out of this
+      # (public) repository: in the repository secrets ANDROID_KEYSTORE_B64
+      # (the .p12, base64) and ANDROID_KEYSTORE_PASSWORD. Without them there
+      # is no APK, never one signed with another key.
+      - name: Signing key
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
-          mkdir -p "$KEYSTORE_DIR"
-          if [ -f "$KEY_B64" ]; then
-            base64 -d "$KEY_B64" > "$KEYSTORE_DIR/debug.jks"
-            echo "Using the committed signing key."
-          else
-            keytool -genkeypair -noprompt \
-              -keystore "$KEYSTORE_DIR/debug.jks" \
-              -alias open-grind \
-              -keyalg EC -groupname secp256r1 -sigalg SHA256withECDSA \
-              -validity 20000 \
-              -storepass open-grind-debug -keypass open-grind-debug \
-              -dname "CN=Martin's Grindr personal build"
-            mkdir -p ci/personal
-            base64 -w0 "$KEYSTORE_DIR/debug.jks" > "$KEY_B64"
-            git config user.name "github-actions[bot]"
-            git config user.email "github-actions[bot]@users.noreply.github.com"
-            git add "$KEY_B64"
-            git commit -m "Add fixed personal signing key [skip ci]"
-            git push origin "HEAD:${GITHUB_REF_NAME}"
-            echo "Generated and committed a fixed signing key."
+          if [ -z "$ANDROID_KEYSTORE_B64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ]; then
+            echo "::error::Faltan los secretos ANDROID_KEYSTORE_B64 / ANDROID_KEYSTORE_PASSWORD"
+            exit 1
           fi
-
-      - name: Write keystore.properties
-        run: |
+          mkdir -p "$KEYSTORE_DIR"
+          printf '%s' "$ANDROID_KEYSTORE_B64" | base64 -d > "$KEYSTORE_DIR/release.p12"
           {
-            echo "storeFile=$KEYSTORE_DIR/debug.jks"
+            echo "storeFile=$KEYSTORE_DIR/release.p12"
             echo "keyAlias=open-grind"
-            echo "password=open-grind-debug"
+            echo "password=$ANDROID_KEYSTORE_PASSWORD"
           } > "$RUNNER_TEMP/keystore.properties"
           echo "OPEN_GRIND_KEYSTORE_PROPERTIES=$RUNNER_TEMP/keystore.properties" >> "$GITHUB_ENV"
 
