@@ -167,4 +167,14 @@ dependencies {
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")
 }
 
+// Jackson 2.14+ needs Android 8 (it references java.lang.BootstrapMethodError and
+// crashes at startup on Android 7). 2.13 is the last line that runs on minSdk 24.
+configurations.all {
+    resolutionStrategy {
+        force("com.fasterxml.jackson.core:jackson-databind:2.13.5")
+        force("com.fasterxml.jackson.core:jackson-core:2.13.5")
+        force("com.fasterxml.jackson.core:jackson-annotations:2.13.5")
+    }
+}
+
 apply(from = "tauri.build.gradle.kts")
