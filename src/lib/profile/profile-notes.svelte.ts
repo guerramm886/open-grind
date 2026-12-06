@@ -1,6 +1,7 @@
 // Private, on-device notes you can jot on any profile. Never leaves the phone.
 
-const KEY = "profile-notes-v1";
+export const NOTES_KEY = "profile-notes-v1";
+const KEY = NOTES_KEY;
 
 function load(): Record<number, string> {
 	try {
@@ -17,6 +18,11 @@ function load(): Record<number, string> {
 
 class ProfileNotes {
 	#notes = $state<Record<number, string>>(load());
+
+	/** Read again after notes from elsewhere were merged in. */
+	reload(): void {
+		this.#notes = load();
+	}
 
 	get(profileId: number): string {
 		return this.#notes[profileId] ?? "";

@@ -4,7 +4,8 @@
 import { defaultFilters } from "$lib/model/browse/grid/filters";
 import type { GridSearchFilters } from "$lib/model/browse/grid/filters";
 
-const KEY = "filter-presets-v1";
+export const PRESETS_KEY = "filter-presets-v1";
+const KEY = PRESETS_KEY;
 
 export type FilterPreset = {
 	id: string;
@@ -32,6 +33,10 @@ function load(): FilterPreset[] {
 
 class FilterPresets {
 	presets = $state<FilterPreset[]>(load());
+
+	reload(): void {
+		this.presets = load();
+	}
 
 	#persist(): void {
 		try {

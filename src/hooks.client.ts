@@ -10,6 +10,12 @@ export const init: ClientInit = () => {
 	void import("$lib/backup/home-server.svelte").catch((error: unknown) =>
 		console.error("[home-server] could not start", error),
 	);
+	// A copy of crosses, notes and phrases that survives the app closing.
+	void import("$lib/backup/settings-mirror")
+		.then(({ startSettingsMirror }) => startSettingsMirror())
+		.catch((error: unknown) =>
+			console.error("[settings-mirror] could not start", error),
+		);
 	// The web version picks up the phone's crosses and phrases.
 	void import("$lib/backup/shared-settings.svelte")
 		.then(({ startWebSharedSync }) => startWebSharedSync())

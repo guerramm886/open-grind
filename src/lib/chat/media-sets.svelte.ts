@@ -5,7 +5,8 @@
 
 import type { DrawerMedia } from "$lib/api/messaging/drawer";
 
-const KEY = "media-sets-v1";
+export const SETS_KEY = "media-sets-v1";
+const KEY = SETS_KEY;
 
 export type MediaSet = {
 	id: string;
@@ -26,6 +27,10 @@ function load(): MediaSet[] {
 
 class MediaSets {
 	sets = $state<MediaSet[]>(load());
+
+	reload(): void {
+		this.sets = load();
+	}
 
 	#persist(): void {
 		try {

@@ -20,7 +20,9 @@ import {
 	MANIFEST_KEY,
 	receivedArchive,
 } from "$lib/received/archive.svelte";
+import { CROSSED_KEY, UNDONE_KEY } from "$lib/grid/swipe-decisions.svelte";
 import { fromBase64, toBase64 } from "$lib/util/base64";
+import { keepBoth, mergeCrossed } from "./shared-settings.svelte";
 import {
 	type ByteSource,
 	readZipEntries,
@@ -1062,9 +1064,33 @@ class Backup {
 			}
 			this.#checkpoint();
 			this.#progress("Restaurando ajustes…", 0, 0);
-			for (const [key, value] of Object.entries(pending.settings)) {
+			// Joined with what the phone has now, never overwriting it: crosses
+			// and notes of both, phrase lists together, and for a plain setting
+			// the phone's own value when it has one.
+			const crossed = mergeCrossed(
+				{
+					crossed: localStorage.getItem(CROSSED_KEY),
+					undone: localStorage.getItem(UNDONE_KEY),
+				},
+				{
+					crossed: pending.settings[CROSSED_KEY] ?? null,
+					undone: pending.settings[UNDONE_KEY] ?? null,
+				},
+			);
+			const merged: Record<string, string> = {
+				...pending.settings,
+				[CROSSED_KEY]: crossed.crossed,
+				[UNDONE_KEY]: crossed.undone,
+			};
+			for (const [key, value] of Object.entries(merged)) {
+				const mine = localStorage.getItem(key);
+				const next =
+					key === CROSSED_KEY || key === UNDONE_KEY
+						? value
+						: keepBoth(key, mine, value);
+				if (next === null || next === mine) continue;
 				try {
-					localStorage.setItem(key, value);
+					localStorage.setItem(key, next);
 				} catch {
 					/* storage full: keep going with the rest */
 				}

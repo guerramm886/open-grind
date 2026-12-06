@@ -11,6 +11,7 @@ import {
 const nativeFiles = {
 	"preferences.data": "preferences",
 	"honduras-hold.data": "hondurasHold",
+	"settings-mirror.json": "settingsMirror",
 } as const;
 
 type AppDataPath = keyof typeof nativeFiles;

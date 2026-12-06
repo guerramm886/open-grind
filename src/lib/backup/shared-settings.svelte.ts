@@ -29,9 +29,19 @@ import {
 	swipeDecisions,
 	UNDONE_KEY,
 } from "$lib/grid/swipe-decisions.svelte";
+import { mediaSets, SETS_KEY } from "$lib/chat/media-sets.svelte";
+import { filterPresets, PRESETS_KEY } from "$lib/grid/filter-presets.svelte";
 import { isWebServer } from "$lib/platform/os";
+import { NOTES_KEY, profileNotes } from "$lib/profile/profile-notes.svelte";
 
-type Kind = "latest" | "list" | "byChat";
+/** Every key shared between the phone and the home server. */
+export const SHARED_KEYS = (): string[] => [
+	...Object.keys(SHARED),
+	CROSSED_KEY,
+	UNDONE_KEY,
+];
+
+type Kind = "latest" | "list" | "byChat" | "byKey" | "byId";
 
 const SHARED: Record<string, Kind> = {
 	[GREETING_KEY]: "latest",
@@ -41,7 +51,101 @@ const SHARED: Record<string, Kind> = {
 	[PHOTOS_KEY]: "latest",
 	[WRAP_KEY]: "latest",
 	[USED_PHRASES_KEY]: "byChat",
+	// Same account only (see home-server): notes, photo sets, filter presets.
+	[NOTES_KEY]: "byKey",
+	[SETS_KEY]: "byId",
+	[PRESETS_KEY]: "byId",
 };
+
+/** Notes by profile: everyone's notes kept; for the same profile this
+ *  device's wins if it changed it (or the other side has none). */
+function joinByKey(
+	local: string | null,
+	remote: string | null,
+	was: string | null,
+): string | null {
+	if (local === null) return remote;
+	if (remote === null) return local;
+	const mine = parseObject(local);
+	const before = parseObject(was);
+	const out: Record<string, unknown> = { ...parseObject(remote) };
+	for (const [key, value] of Object.entries(mine)) {
+		const empty = typeof value === "string" && value.trim() === "";
+		if (out[key] === undefined || (value !== before[key] && !empty))
+			out[key] = value;
+		else if (value !== before[key] && empty && before[key] !== undefined)
+			out[key] = value; // erased here on purpose
+	}
+	return JSON.stringify(out);
+}
+
+function parseArray(text: string | null): { id?: unknown }[] | null {
+	if (text === null) return null;
+	try {
+		const value: unknown = JSON.parse(text);
+		return Array.isArray(value) ? (value as { id?: unknown }[]) : null;
+	} catch {
+		return null;
+	}
+}
+
+/** Lists of things with an id (sets, presets): both sides' kept, this
+ *  device's version of the same id first. */
+function joinById(local: string | null, remote: string | null): string | null {
+	const mine = parseArray(local);
+	const theirs = parseArray(remote);
+	if (mine === null) return remote;
+	if (theirs === null) return local;
+	const seen = new Set(mine.map((item) => item?.id));
+	return JSON.stringify([
+		...mine,
+		...theirs.filter((item) => !seen.has(item?.id)),
+	]);
+}
+
+/**
+ * Put together a setting from two copies without losing either side
+ * (restoring a backup, or the native copy after the webview lost something).
+ * `mine` is what the app has now.
+ */
+export function keepBoth(
+	key: string,
+	mine: string | null,
+	theirs: string | null,
+): string | null {
+	if (mine === null) return theirs;
+	if (theirs === null || mine === theirs) return mine;
+	switch (SHARED[key]) {
+		case "list":
+			return joinLists(mine, theirs);
+		case "byChat":
+			return joinByChat(mine, theirs);
+		case "byKey":
+			return joinByKey(mine, theirs, null);
+		case "byId":
+			return joinById(mine, theirs);
+		default:
+			return mine;
+	}
+}
+
+/** Re-read every store whose keys changed. */
+export function reloadChanged(changed: string[]): void {
+	if (changed.includes(CROSSED_KEY)) swipeDecisions.reload();
+	if (changed.includes(USED_PHRASES_KEY)) usedPhrases.reload();
+	if (changed.includes(NOTES_KEY)) profileNotes.reload();
+	if (changed.includes(SETS_KEY)) mediaSets.reload();
+	if (changed.includes(PRESETS_KEY)) filterPresets.reload();
+	if (
+		changed.some(
+			(key) =>
+				SHARED[key] === "latest" ||
+				key === PHRASES_KEY ||
+				key === REUSABLE_KEY,
+		)
+	)
+		greeting.reload();
+}
 
 export type Device = "phone" | "web";
 const other = (device: Device): Device =>
@@ -195,6 +299,9 @@ export function mergeShared(
 		let value: string | null;
 		if (mine === theirs) value = mine;
 		else if (kind === "byChat") value = joinByChat(mine, theirs);
+		else if (kind === "byKey") value = joinByKey(mine, theirs, was);
+		else if (kind === "byId" && changedHere && changedThere)
+			value = joinById(mine, theirs);
 		else if (mine === null) value = theirs;
 		else if (theirs === null) value = mine;
 		else if (!changedHere) value = theirs;
@@ -272,14 +379,7 @@ export async function syncShared(
 		localStorage.setItem(baseKey(device), result.base);
 		localStorage.setItem(stampsKey(device), result.stamps);
 		const changed = Object.keys(result.local);
-		if (changed.includes(CROSSED_KEY)) swipeDecisions.reload();
-		if (changed.includes(USED_PHRASES_KEY)) usedPhrases.reload();
-		if (
-			changed.some(
-				(key) => SHARED[key] !== undefined && key !== USED_PHRASES_KEY,
-			)
-		)
-			greeting.reload();
+		reloadChanged(changed);
 		return changed.length;
 	} finally {
 		running = false;

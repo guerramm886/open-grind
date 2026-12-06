@@ -15,6 +15,9 @@ static APP_DATA_LOCK: Mutex<()> = Mutex::new(());
 pub enum AppDataFile {
 	Preferences,
 	HondurasHold,
+	/// A copy of the settings that must never be lost (crossed people,
+	/// notes, phrases…), written at once, unlike the webview's storage.
+	SettingsMirror,
 }
 
 impl AppDataFile {
@@ -22,6 +25,7 @@ impl AppDataFile {
 		match self {
 			Self::Preferences => "preferences.data",
 			Self::HondurasHold => "honduras-hold.data",
+			Self::SettingsMirror => "settings-mirror.json",
 		}
 	}
 }
