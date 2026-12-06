@@ -92,7 +92,7 @@
 		{#if problem}
 			<p class="text-sm text-red-300">{problem}</p>
 		{:else}
-			<p class="text-sm">Apuntá al QR del Baúl que muestra Home Assistant.</p>
+			<p class="text-sm">Apuntá al QR del otro celular o del Baúl de Home Assistant.</p>
 		{/if}
 		<Button
 			variant="secondary"

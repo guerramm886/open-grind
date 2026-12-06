@@ -10,7 +10,15 @@ describe("parseVaultQr", () => {
 			parseVaultQr(
 				JSON.stringify({ og: "baul", u: "http://192.168.3.150:8099/", k: key }),
 			),
-		).toEqual({ url: "http://192.168.3.150:8099", key });
+		).toEqual({ url: "http://192.168.3.150:8099", key, kind: "server" });
+	});
+
+	it("reads the QR another phone shows", () => {
+		expect(
+			parseVaultQr(
+				JSON.stringify({ og: "baul", t: "cel", u: "http://10.0.0.7:40123", k: key }),
+			),
+		).toEqual({ url: "http://10.0.0.7:40123", key, kind: "phone" });
 	});
 
 	it("rejects anything else", () => {

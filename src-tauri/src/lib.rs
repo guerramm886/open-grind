@@ -13,6 +13,7 @@ mod gallery;
 mod haptics;
 mod hex;
 mod home_server;
+mod peer;
 #[cfg(target_os = "android")]
 mod keyboard_media;
 pub mod media;
@@ -297,6 +298,10 @@ pub fn run() {
             home_server::home_server_sync_status,
             home_server::home_server_put_item,
             home_server::home_server_get_item,
+            peer::peer_share_start,
+            peer::peer_share_stop,
+            peer::peer_manifest,
+            peer::peer_get_item,
         ])
         .setup(|app| {
             scroll_phase::install_scroll_gesture_bridge(app.handle());

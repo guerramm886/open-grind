@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { DEFAULT_URL, homeServer } from "$lib/backup/home-server.svelte";
+	import { useScannedQr } from "$lib/backup/peer.svelte";
 	import QrScanner from "$lib/components/QrScanner.svelte";
 	import { Button } from "$lib/components/ui/button";
 
@@ -28,13 +29,10 @@
 
 	function scanned(text: string) {
 		scanning = false;
-		const error = homeServer.connectWithQr(text);
-		if (error === null) {
+		qrMessage = useScannedQr(text);
+		if (homeServer.vault) {
 			url = homeServer.url;
 			password = "";
-			qrMessage = "Conectado al Baúl. Empieza a traer las fotos y videos.";
-		} else {
-			qrMessage = error;
 		}
 	}
 	const syncing = $derived(

@@ -155,6 +155,8 @@ class HomeServer {
 		const qr = parseVaultQr(text);
 		if (qr === null)
 			return "Ese QR no es el del Baúl de Martins Grindr. Abrí el Baúl en Home Assistant y tocá «Conectar un celular».";
+		if (qr.kind === "phone")
+			return "Ese QR es de otro celular: usalo en «Recibir de otro celular».";
 		this.configure(qr.url, VAULT_PREFIX + qr.key);
 		return null;
 	}

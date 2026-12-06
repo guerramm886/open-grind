@@ -19,6 +19,7 @@
 	import BackdropBlurSetting from "./BackdropBlurSetting.svelte";
 	import BackupSetting from "./BackupSetting.svelte";
 	import HomeServerSetting from "./HomeServerSetting.svelte";
+	import PhoneTransferSetting from "./PhoneTransferSetting.svelte";
 	import SyncDevicesSetting from "./SyncDevicesSetting.svelte";
 	import { isWebServer } from "$lib/platform/os";
 	import GeminiKeySetting from "./GeminiKeySetting.svelte";
@@ -72,6 +73,7 @@
 {#if isWebServer()}
 	<SyncDevicesSetting />
 {/if}
+<PhoneTransferSetting />
 <HomeServerSetting />
 <BackupSetting />
 <h2>Pantalla</h2>
