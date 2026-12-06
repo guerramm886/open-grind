@@ -12,6 +12,7 @@
 	} from "$lib/api/users/profiles";
 	import { ExtraFiltersState } from "$lib/grid/extra-filters.svelte";
 	import { receivedArchive } from "$lib/received/archive.svelte";
+	import { messageSearch } from "$lib/chat/message-search.svelte";
 
 	import { getConversations } from "$lib/chat/conversations-context.svelte";
 	import ApiErrorDisplay from "$lib/components/feedback/ApiErrorDisplay.svelte";
@@ -72,6 +73,30 @@
 	}
 
 	let searchQuery = $state("");
+
+	// Words found inside the chats (see message-search). The index is kept
+	// up to date slowly in the background while the list is open.
+	let typedQuery = $state("");
+	$effect(() => {
+		const text = searchQuery;
+		const timer = setTimeout(() => (typedQuery = text.trim()), 300);
+		return () => clearTimeout(timer);
+	});
+	const messageHits = $derived(
+		typedQuery.length >= 3 ? messageSearch.search(typedQuery) : [],
+	);
+	$effect(() => {
+		void messageSearch.load();
+		const id = conversations.ourProfileId;
+		const timer = setTimeout(() => void messageSearch.update(id), 8000);
+		return () => clearTimeout(timer);
+	});
+	const hitDate = (at: number) =>
+		new Date(at).toLocaleDateString("es-AR", {
+			day: "numeric",
+			month: "short",
+			year: "2-digit",
+		});
 
 	// "Más filtros", the same switches as in the grid (own choice here).
 	const extraFilters = new ExtraFiltersState(
@@ -586,6 +611,38 @@
 					data-refresh-content
 					class="min-h-overscrollable flex shrink-0 flex-col gap-1 pb-nav-clear"
 				>
+					{#if typedQuery.length >= 3}
+						<section class="flex flex-col gap-1 pb-2" aria-label="En los mensajes">
+							<p class="px-1 text-xs text-muted-foreground">
+								{#if messageHits.length > 0}
+									En los mensajes ({messageHits.length})
+								{:else}
+									Ningún mensaje dice «{typedQuery}»
+								{/if}
+								{#if messageSearch.running}
+									· leyendo chats {messageSearch.indexed}{messageSearch.total
+										? ` de ${messageSearch.total}`
+										: ""}…
+								{/if}
+							</p>
+							{#each messageHits as hit, index (`${hit.conversationId}:${hit.at}:${index}`)}
+								<a
+									href="/chat/{hit.conversationId}"
+									class="flex flex-col rounded-xl bg-input/30 px-3 py-2 hover:bg-input/50"
+								>
+									<span class="flex items-baseline justify-between gap-2">
+										<span class="truncate text-sm font-semibold">{hit.name}</span>
+										<span class="shrink-0 text-xs text-muted-foreground">
+											{hitDate(hit.at)}
+										</span>
+									</span>
+									<span class="line-clamp-2 text-sm text-muted-foreground">
+										{hit.mine ? "Vos: " : ""}{hit.snippet}
+									</span>
+								</a>
+							{/each}
+						</section>
+					{/if}
 					{#each orderedEntries as conversation, i (conversation.data.conversationId)}
 						{@const conversationId =
 							conversation.data.conversationId}

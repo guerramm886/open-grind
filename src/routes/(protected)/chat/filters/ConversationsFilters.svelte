@@ -78,7 +78,7 @@
 		<input
 			type="search"
 			aria-label="Buscar chats"
-			placeholder="Buscar…"
+			placeholder="Buscar nombre o palabra de un chat…"
 			value={searchQuery}
 			oninput={(event) => onSearchChange(event.currentTarget.value)}
 			class="h-9 w-32 shrink-0 rounded-full bg-secondary px-3 text-sm"
