@@ -143,8 +143,8 @@ class HomeServer {
 		return this.available && this.url.trim() !== "" && this.password !== "";
 	}
 
-	/** Connected with the Baúl QR: this phone only brings photos and videos
-	 *  from the server; it sends nothing and shares no settings. */
+	/** Connected with the Baúl QR (another Grindr account): photos and videos
+	 *  go both ways, but no settings are shared. */
 	get vault(): boolean {
 		return isVaultPassword(this.password);
 	}
@@ -283,7 +283,7 @@ class HomeServer {
 			await receivedArchive.ready;
 			const server = await this.#serverEntries(url, password);
 			const phone = receivedArchive.storedEntries();
-			const up = (this.vault ? [] : phone)
+			const up = phone
 				.filter((entry) => !server.has(entry.id))
 				.sort((a, b) => a.savedAt - b.savedAt);
 			const down = this.#missingHere(server);
@@ -388,7 +388,7 @@ class HomeServer {
 		try {
 			await receivedArchive.ready;
 			const have = await this.#serverEntries(url, password);
-			const todo = (vault ? [] : receivedArchive.storedEntries())
+			const todo = receivedArchive.storedEntries()
 				.filter((entry) => !have.has(entry.id))
 				// Oldest first, so the folders fill in the order things came.
 				.sort((a, b) => a.savedAt - b.savedAt);

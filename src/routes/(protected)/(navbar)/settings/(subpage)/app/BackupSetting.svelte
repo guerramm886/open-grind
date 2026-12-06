@@ -117,8 +117,9 @@
 				{pending.createdAt
 					? `Creado el ${new Date(pending.createdAt).toLocaleString("es-AR")}. `
 					: ""}Tiene {pending.items.length} fotos/videos; {pending.newItems}
-				no están en este teléfono y se van a agregar. Los ajustes actuales
-				de la app se reemplazan por los del backup. No se borra nada de lo
+				no están en este teléfono y se van a agregar. Los ajustes se juntan
+				con los que tenés ahora (cruzados, notas y frases de los dos; si
+				algo está en ambos, queda el del teléfono). No se borra nada de lo
 				recibido que ya tengas.
 			</p>
 			<div class="mt-2 flex gap-2">
@@ -187,7 +188,16 @@
 			{/if}
 			<li>
 				<b>Descargas</b>: crea un archivo nuevo llamado
-				backup-martins-grindr-FECHA.zip en Descargas → Martins Grindr.
+				backup-martins-grindr-FECHA.zip en Descargas → Martins Grindr, en
+				la memoria del teléfono (no dentro de la app). Si desinstalás la
+				app o cerrás sesión, el archivo queda ahí; solo se borra si lo
+				borrás vos. Para restaurarlo después: "Restaurar backup" y elegís
+				ese archivo.
+			</li>
+			<li>
+				<b>Ojo</b>: en Descargas se pierde si se pierde, se roba o se
+				resetea el teléfono. Para tenerlo a salvo de eso, guardalo también
+				en Drive con "Elegir dónde guardarlo".
 			</li>
 			{#if native}
 				<li>

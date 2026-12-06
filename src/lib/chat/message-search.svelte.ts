@@ -31,7 +31,9 @@ export type MessageHit = {
 
 const DB_NAME = "og-chat-search";
 const STORE = "chats";
-const PAUSE_MS = 500;
+const PAUSE_MS = 150;
+/** Chats read at the same time. */
+const WORKERS = 3;
 const MAX_INBOX_PAGES = 300;
 const MAX_MESSAGE_PAGES = 200;
 const MAX_HITS = 60;
@@ -117,8 +119,31 @@ class MessageSearch {
 		return this.#loaded;
 	}
 
+	/** Show new results at most every second and a half while reading. */
+	#lastBump = 0;
+	#changed(now = false): void {
+		this.indexed = this.#docs.size;
+		if (now || Date.now() - this.#lastBump > 1500) {
+			this.#lastBump = Date.now();
+			this.version += 1;
+		}
+	}
+
+	/** Lower-case, accent-free copy of each chat's lines, made once. */
+	#plain = new Map<string, string[]>();
+
+	#plainOf(doc: ChatDoc): string[] {
+		let plain = this.#plain.get(doc.id);
+		if (!plain || plain.length !== doc.lines.length) {
+			plain = doc.lines.map((line) => normalizeText(line[2]));
+			this.#plain.set(doc.id, plain);
+		}
+		return plain;
+	}
+
 	async #save(doc: ChatDoc): Promise<void> {
 		this.#docs.set(doc.id, doc);
+		this.#plain.delete(doc.id);
 		try {
 			const db = await this.#database();
 			await new Promise<void>((resolve, reject) => {
@@ -142,45 +167,56 @@ class MessageSearch {
 		this.#lastRun = Date.now();
 		try {
 			await this.load();
-			const inbox: { id: string; name: string; last: number }[] = [];
+			// Chats are read as each inbox page arrives (newest chats first,
+			// the ones most likely searched), several at a time.
 			let page: number | null = 1;
-			for (let turn = 0; page !== null && turn < MAX_INBOX_PAGES; turn += 1) {
+			let failures = 0;
+			let seen = 0;
+			let stop = false;
+			for (
+				let turn = 0;
+				page !== null && turn < MAX_INBOX_PAGES && !stop;
+				turn += 1
+			) {
 				const result = await getConversations({ page });
-				for (const entry of result.entries)
-					inbox.push({
-						id: entry.data.conversationId,
-						name: entry.data.name,
-						last: entry.data.lastActivityTimestamp,
-					});
+				const chats = result.entries.map((entry) => ({
+					id: entry.data.conversationId,
+					name: entry.data.name,
+					last: entry.data.lastActivityTimestamp,
+				}));
+				seen += chats.length;
+				this.total = seen;
+				const todo: typeof chats = [];
+				for (const chat of chats) {
+					const known = this.#docs.get(chat.id);
+					if (known && known.newest >= chat.last) {
+						if (known.name !== chat.name && chat.name)
+							await this.#save({ ...known, name: chat.name });
+					} else todo.push(chat);
+				}
+				const worker = async () => {
+					for (let chat = todo.shift(); chat && !stop; chat = todo.shift()) {
+						while (document.visibilityState !== "visible") await sleep(2000);
+						try {
+							await this.#readChat(chat, this.#docs.get(chat.id), ourProfileId);
+							failures = 0;
+						} catch (error) {
+							if (error instanceof ConversationUnavailableError) continue;
+							console.error("[message-search] chat failed", chat.id, error);
+							// Grindr refusing: stop for now, try again later.
+							if (++failures >= 4) stop = true;
+							else await sleep(3000);
+						}
+						this.#changed();
+					}
+				};
+				await Promise.all(Array.from({ length: WORKERS }, worker));
 				page =
 					result.nextPage !== null && result.nextPage !== page
 						? result.nextPage
 						: null;
-				await sleep(PAUSE_MS);
 			}
-			this.total = inbox.length;
-			let failures = 0;
-			for (const chat of inbox) {
-				const known = this.#docs.get(chat.id);
-				if (known && known.newest >= chat.last) {
-					if (known.name !== chat.name && chat.name)
-						await this.#save({ ...known, name: chat.name });
-					continue;
-				}
-				while (document.visibilityState !== "visible") await sleep(2000);
-				try {
-					await this.#readChat(chat, known, ourProfileId);
-					failures = 0;
-				} catch (error) {
-					if (error instanceof ConversationUnavailableError) continue;
-					console.error("[message-search] chat failed", chat.id, error);
-					// Grindr refusing: stop for now, try again later.
-					if (++failures >= 3) break;
-					await sleep(5000);
-				}
-				this.indexed = this.#docs.size;
-				this.version += 1;
-			}
+			this.#changed(true);
 		} catch (error) {
 			console.error("[message-search] update failed", error);
 		} finally {
@@ -243,8 +279,9 @@ class MessageSearch {
 		if (words.length === 0) return [];
 		const hits: MessageHit[] = [];
 		for (const doc of this.#docs.values()) {
-			for (const [at, mine, text] of doc.lines) {
-				const plain = normalizeText(text);
+			const plainLines = this.#plainOf(doc);
+			for (const [index, [at, mine, text]] of doc.lines.entries()) {
+				const plain = plainLines[index] ?? "";
 				if (!words.every((word) => plain.includes(word))) continue;
 				const where = plain.indexOf(words[0] ?? "");
 				const from = Math.max(0, where - 30);

@@ -65,9 +65,9 @@
 			<p class="mt-2 text-2xs text-muted-foreground">
 				Para otro celular, aunque tenga otra cuenta de Grindr: en Home
 				Assistant abrí el Baúl › «Conectar un celular» y escaneá ese QR. Así
-				este celular solo trae las fotos y videos (menos los de personas que
-				cruzaste acá). No sube nada, no borra nada y no toca tus cruzados ni
-				frases.
+				este celular sube a Home Assistant las fotos y videos que guarda y trae
+				los que están allá (menos los de personas que cruzaste acá). No borra
+				nada y no toca tus cruzados ni frases.
 			</p>
 			{#if homeServer.vault}
 				<p class="mt-2 text-sm font-semibold">
