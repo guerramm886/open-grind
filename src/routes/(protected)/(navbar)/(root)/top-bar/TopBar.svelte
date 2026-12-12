@@ -6,6 +6,7 @@
 	import ProgressiveBlur from "$lib/components/shared/ProgressiveBlur.svelte";
 	import { gridState } from "$lib/grid/grid-state.svelte";
 	import { gemini } from "$lib/search/gemini-search.svelte";
+	import { photoFichas } from "$lib/search/photo-fichas.svelte";
 	import { visionQueue } from "$lib/search/vision-queue.svelte";
 	import { topChrome } from "$lib/util/screen-chrome.svelte";
 	import GridFilters from "../GridFilters.svelte";
@@ -84,7 +85,7 @@
 					: gridState.descriptionSearchErrors
 						? "No se pudieron revisar todas las descripciones."
 						: gemini.configured
-							? "Al escribir busca en nombres y descripciones (hasta 200). Para buscar por cómo se ven en las fotos, tocá la lupa del teclado o el botón verde."
+							? `Al escribir busca en nombres y descripciones (hasta 200). Para buscar por cómo se ven en las fotos, tocá la lupa del teclado o el botón verde. Perfiles ya fichados en este teléfono: ${photoFichas.count} (a esos no hace falta volver a mirarles las fotos).`
 							: "Busca entre los perfiles cargados; revisa hasta 200 descripciones."}
 			</p>
 		</div>

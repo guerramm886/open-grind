@@ -6,11 +6,26 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { toast } from "svelte-sonner";
 
 import {
-	GEMINI_BATCH,
-	GEMINI_THUMB_BATCH,
-	geminiMatchBatch,
+	DESCRIBE_BATCH,
+	geminiDescribeBatch,
+	geminiPickFromNotes,
+	TEXT_BATCH,
 	type VisionCandidate,
 } from "./gemini-search.svelte";
+import { photoFichas } from "./photo-fichas.svelte";
+
+/** Profiles per step while some still need their photos looked at. */
+const DESCRIBE_STEP = DESCRIBE_BATCH * 4;
+/** Profiles per step on a second try. */
+const RETRY_STEP = 4;
+
+type StepResult = {
+	matches: number[];
+	/** Ids nobody could look at or check in this step. */
+	unanswered: number[];
+	fatal: boolean;
+	rateLimited: boolean;
+};
 
 const STORAGE = "vision-queue-v1";
 // Finished searches kept around so their results can be reopened.
@@ -205,10 +220,65 @@ class VisionQueue {
 		}
 	}
 
+	// One step of a search: write the missing notes, then ask which notes
+	// fit. Notes are saved as they come, so a search that stops halfway (no
+	// quota, app closed) never pays for the same photos twice.
+	async #lookAt(
+		id: string,
+		query: string,
+		batch: VisionCandidate[],
+	): Promise<StepResult> {
+		const shouldStop = () => !this.#get(id);
+		const result: StepResult = {
+			matches: [],
+			unanswered: [],
+			fatal: false,
+			rateLimited: false,
+		};
+		const missing = batch.filter(
+			(candidate) => !photoFichas.has(candidate.mediaHash),
+		);
+		for (let start = 0; start < missing.length; start += DESCRIBE_BATCH) {
+			const group = missing.slice(start, start + DESCRIBE_BATCH);
+			const described = await geminiDescribeBatch({
+				batch: group,
+				shouldStop,
+			});
+			photoFichas.save(
+				group.flatMap((candidate): [string, string][] => {
+					const text = described.descriptions.get(candidate.id);
+					return text ? [[candidate.mediaHash, text]] : [];
+				}),
+			);
+			if (described.fatal || described.rateLimited || shouldStop())
+				return {
+					...result,
+					fatal: described.fatal,
+					rateLimited: described.rateLimited,
+				};
+		}
+		const notes: { id: number; text: string }[] = [];
+		for (const candidate of batch) {
+			const text = photoFichas.get(candidate.mediaHash);
+			if (text === null) result.unanswered.push(candidate.id);
+			else notes.push({ id: candidate.id, text });
+		}
+		const picked = await geminiPickFromNotes({ query, notes, shouldStop });
+		if (!picked.answered)
+			result.unanswered.push(...notes.map((note) => note.id));
+		return {
+			matches: picked.matches,
+			unanswered: result.unanswered,
+			fatal: picked.fatal,
+			rateLimited: picked.rateLimited,
+		};
+	}
+
 	// Runs one search to the end. Returns a one-line summary when it finished
 	// (not when it was cancelled).
 	async #run(id: string): Promise<string | null> {
 		this.#patch(id, { status: "running" });
+		await photoFichas.ready;
 		for (;;) {
 			const job = this.#get(id);
 			if (!job) return null;
@@ -219,22 +289,24 @@ class VisionQueue {
 					`«${job.query}» · ${Math.min(job.done, job.total)}/${job.total}` +
 					(waiting > 0 ? ` · ${waiting} en cola` : ""),
 			});
-			// Second tries go one profile at a time: a single photo Gemini
-			// refuses must not take its neighbours down with it again.
+			// Profiles with no note yet get their photos looked at (once, a
+			// few per request); then the notes of the whole step are read in
+			// one text request. Second tries go a few at a time: a photo
+			// Gemini refuses must not take many neighbours down again.
+			const rest = job.candidates.slice(job.done);
 			const size =
 				job.done >= job.total
-					? 1
-					: Math.min(
-							job.thumbs ? GEMINI_THUMB_BATCH : GEMINI_BATCH,
-							job.total - job.done,
-						);
-			const batch = job.candidates.slice(job.done, job.done + size);
-			const result = await geminiMatchBatch({
-				query: job.query,
-				batch,
-				thumbs: job.thumbs ?? false,
-				shouldStop: () => !this.#get(id),
-			});
+					? RETRY_STEP
+					: rest
+								.slice(0, TEXT_BATCH)
+								.some(
+									(candidate) =>
+										!photoFichas.has(candidate.mediaHash),
+								)
+						? DESCRIBE_STEP
+						: TEXT_BATCH;
+			const batch = rest.slice(0, size);
+			const result = await this.#lookAt(id, job.query, batch);
 			const current = this.#get(id);
 			if (!current) return null;
 			if (result.fatal) {

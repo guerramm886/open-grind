@@ -168,7 +168,14 @@ export class ExtraFiltersState {
 			live && live.lastFromUs !== null
 				? live.lastFromUs
 				: replyStatus.lastFromUs(profileId);
-		if (on.hideTalked && replyStatus.talkedTo(profileId)) return false;
+		// Someone whose photos are saved here had a chat with us, even if that
+		// chat is no longer in the inbox.
+		if (
+			on.hideTalked &&
+			(replyStatus.talkedTo(profileId) ||
+				(receivedArchive.sentByProfile(profileId)?.count ?? 0) > 0)
+		)
+			return false;
 		if (
 			on.hideSenders &&
 			(receivedArchive.sentByProfile(profileId)?.count ?? 0) > 0

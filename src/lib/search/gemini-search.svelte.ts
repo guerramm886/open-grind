@@ -1,43 +1,45 @@
 // Descriptive photo search via Google's Gemini API (free tier). The user pastes
-// their own API key in Settings; it's kept on this device only. Given a query
-// like "moreno", Gemini looks at profile photos and says which ones match, so
-// the search finds people by what's in their pictures, not just their text.
+// their own API key in Settings; it's kept on this device only.
+//
+// Gemini looks at each profile's photos ONCE and writes down what the person
+// looks like (see photo-fichas). A search then only reads those notes (text,
+// many profiles per request), so it is fast and cheap; photos are only looked
+// at again for profiles that have no note yet.
 
 import { invoke, isTauri } from "@tauri-apps/api/core";
 
 const KEY_STORAGE = "gemini-api-key-v1";
-// Looking at photos (and at the screen, in the bubble) needs the full Flash
-// model: Lite answered badly (it missed plain things like hair colour).
-// "latest" alias so the app keeps working when Google rotates models (the
-// pinned 2.x names already got deprecated).
-export const VISION_MODEL = "gemini-flash-latest";
-// Google often answers 503 ("high demand") or 429 for one model while the
-// others work: instead of waiting on the first, try the next one.
-const VISION_FALLBACKS = [
-	VISION_MODEL,
-	"gemini-2.5-flash",
+// "latest" alias so the app keeps working when Google rotates models.
+export const VISION_MODEL = "gemini-flash-lite-latest";
+// Tried in this order. Each model has its own free quota, and Google often
+// answers 503 ("high demand") for one while the others work. The newest full
+// Flash models only give 20 requests a day for free, so they are not here.
+const MODELS = [
+	"gemini-3.6-flash",
 	"gemini-flash-lite-latest",
+	"gemini-3.1-flash-lite",
 ];
-// A model that just refused is skipped for a while.
-const MODEL_REST_MS = 3 * 60_000;
+/** Profiles described per request (looking at photos). */
+export const DESCRIBE_BATCH = 12;
+/** Notes read per request when searching (text only). */
+export const TEXT_BATCH = 150;
+// Photos looked at per profile (when the grid knows more than the first one).
+const PHOTOS_PER_PROFILE = 2;
+
 const restingUntil = new Map<string, number>();
 
-function availableModels(): string[] {
-	const now = Date.now();
-	const awake = VISION_FALLBACKS.filter(
-		(model) => (restingUntil.get(model) ?? 0) <= now,
-	);
-	// Everyone resting: start over from the best one.
-	return awake.length > 0 ? awake : [...VISION_FALLBACKS];
+/** How long a model that refused is left alone. */
+function restFor(status: number, body: string): number {
+	if (status === 404) return 24 * 60 * 60_000; // gone
+	if (status === 429)
+		return body.includes("PerDay") ? 3 * 60 * 60_000 : 60_000;
+	return 20_000; // 503: overloaded for a moment
 }
-// How many profiles go in one Gemini request. Small batches stay within the
-// free tier's payload limits and let partial results come back sooner.
-export const GEMINI_BATCH = 6;
-// Thumbnails are small, so more of them fit in one request.
-export const GEMINI_THUMB_BATCH = 8;
-// Photos looked at per profile (when the grid knows more than the first one).
-const PHOTOS_PER_PROFILE = 3;
-const THUMBS_PER_PROFILE = 2;
+
+function awakeModels(): string[] {
+	const now = Date.now();
+	return MODELS.filter((model) => (restingUntil.get(model) ?? 0) <= now);
+}
 
 export function geminiEndpoint(key: string, model = VISION_MODEL): string {
 	return `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`;
@@ -73,14 +75,9 @@ export const gemini = new GeminiSettings();
 
 // Fetch a profile photo and return it base64-encoded. On Tauri the webview can't
 // fetch Grindr media directly (mixed content), so the native command does it.
-async function photoBase64(
-	mediaHash: string,
-	thumb = false,
-): Promise<string | null> {
-	// The thumbnail is what the grid shows: much lighter, enough for an overview.
-	const url = thumb
-		? `https://cdns.grindr.com/images/thumb/320x320/${mediaHash}`
-		: `https://cdns.grindr.com/images/profile/1024x1024/${mediaHash}`;
+async function photoBase64(mediaHash: string): Promise<string | null> {
+	// The grid's own size: light, and enough to tell hair, skin, body, place.
+	const url = `https://cdns.grindr.com/images/thumb/320x320/${mediaHash}`;
 	try {
 		if (isTauri()) {
 			return await invoke<string>("fetch_media_b64", {
@@ -158,6 +155,29 @@ export function matchedNumbers(text: string): number[] {
 	return readAnswer(text)?.matches ?? [];
 }
 
+/** The notes written for each numbered profile; null if it can't be read. */
+export function readDescriptions(text: string): Map<number, string> | null {
+	let value: unknown;
+	try {
+		value = JSON.parse(text);
+	} catch {
+		return null;
+	}
+	if (!Array.isArray(value)) return null;
+	const found = new Map<number, string>();
+	for (const item of value) {
+		if (typeof item !== "object" || item === null) continue;
+		const entry = item as { perfil?: unknown; descripcion?: unknown };
+		if (
+			typeof entry.perfil === "number" &&
+			typeof entry.descripcion === "string" &&
+			entry.descripcion.trim() !== ""
+		)
+			found.set(entry.perfil, entry.descripcion.trim());
+	}
+	return found;
+}
+
 export type VisionCandidate = {
 	id: number;
 	mediaHash: string;
@@ -165,116 +185,38 @@ export type VisionCandidate = {
 	more?: string[];
 };
 
-export type BatchResult = {
-	/** Ids from the batch whose photos match the query. */
-	matches: number[];
-	/** Ids from the batch nobody looked at (photo not fetched, no answer). */
-	unanswered: number[];
-	/** Some photo couldn't be fetched or the request failed. */
-	failed: boolean;
-	/** The key was rejected: no point in sending more batches. */
-	fatal: boolean;
-	/** Gemini kept refusing for quota: better to pause than to skip photos. */
-	rateLimited: boolean;
-};
-
 function sleep(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+type Reply = {
+	/** The answer's text; null when there was none. */
+	text: string | null;
+	/** The key was rejected: no point in sending more. */
+	fatal: boolean;
+	/** Every model kept refusing for quota: better to pause. */
+	rateLimited: boolean;
+};
+
 /**
- * Ask Gemini which profiles of one batch (up to GEMINI_BATCH) match `query`.
- * Waits and retries when the free tier's rate limit is hit; `shouldStop` lets
- * the caller abandon that wait. Whatever it could not look at comes back in
- * `unanswered`, so the caller can try those again instead of losing them.
+ * One request to Gemini, trying the next model when one is overloaded or out
+ * of quota, and waiting a little when all are. `shouldStop` abandons the wait.
  */
-export async function geminiMatchBatch({
-	query,
-	batch,
-	thumbs = false,
+async function generate({
+	parts,
+	schema,
 	shouldStop,
 }: {
-	query: string;
-	batch: VisionCandidate[];
-	/** Look at the grid thumbnails instead of the full-size photo. */
-	thumbs?: boolean;
+	parts: unknown[];
+	schema: unknown;
 	shouldStop?: () => boolean;
-}): Promise<BatchResult> {
-	const result: BatchResult = {
-		matches: [],
-		unanswered: [],
-		failed: false,
-		fatal: false,
-		rateLimited: false,
-	};
-	const everyone = batch.map((candidate) => candidate.id);
-	if (!gemini.configured)
-		return { ...result, unanswered: everyone, failed: true, fatal: true };
-	const order: number[] = [];
-	const images: unknown[] = [];
-	const perProfile = thumbs ? THUMBS_PER_PROFILE : PHOTOS_PER_PROFILE;
-	for (const candidate of batch) {
-		if (shouldStop?.()) return { ...result, unanswered: everyone };
-		const hashes = [
-			...new Set([candidate.mediaHash, ...(candidate.more ?? [])]),
-		].slice(0, perProfile);
-		const photos: string[] = [];
-		for (const hash of hashes) {
-			const data = await photoBase64(hash, thumbs);
-			if (data) photos.push(data);
-		}
-		if (photos.length === 0) {
-			result.failed = true;
-			result.unanswered.push(candidate.id);
-			continue;
-		}
-		// Each profile's photos go right after its own label, so the numbers
-		// in the answer can't get mixed up.
-		images.push({ text: `Perfil ${order.length + 1}:` });
-		for (const data of photos)
-			images.push({
-				inlineData: { mimeType: imageMimeType(data), data },
-			});
-		order.push(candidate.id);
-	}
-	if (order.length === 0) return result;
-	const unansweredAll = (): BatchResult => ({
-		...result,
-		failed: true,
-		unanswered: [...result.unanswered, ...order],
-	});
-	const parts: unknown[] = [
-		{
-			text:
-				`Sos un buscador de fotos. Te paso fotos de ${order.length} perfiles; las de cada uno vienen después de su número ("Perfil N:") y pueden ser una o varias de la misma persona. ` +
-				`Búsqueda: "${query}". ` +
-				`Para CADA perfil, primero anotá en "visto" lo que se ve de esa persona que tenga que ver con la búsqueda (por ejemplo el color real del pelo, la barba, la piel, el cuerpo, la ropa), y después decidí "coincide". ` +
-				`Mirá rasgos visibles: color y largo del pelo, tono de piel, barba, vello, tatuajes, contextura, edad aparente, ropa, lugar y objetos. ` +
-				`Interpretá la búsqueda como la diría una persona común (por ejemplo "rubio" = pelo rubio, rubio oscuro, dorado o claro, aunque la luz sea mala; "morocho" = pelo oscuro). ` +
-				`"coincide" es true si en alguna de sus fotos se ve que cumple; si cumple a medias o con poca luz pero es lo más probable, también true. ` +
-				`Si ninguna foto muestra a la persona o directamente no se puede ver el rasgo, false. ` +
-				`Contestá una entrada por perfil, con su número.`,
-		},
-		...images,
-	];
+}): Promise<Reply> {
 	const body = JSON.stringify({
 		contents: [{ parts }],
 		generationConfig: {
 			temperature: 0,
 			responseMimeType: "application/json",
-			responseSchema: {
-				type: "ARRAY",
-				items: {
-					type: "OBJECT",
-					properties: {
-						perfil: { type: "INTEGER" },
-						visto: { type: "STRING" },
-						coincide: { type: "BOOLEAN" },
-					},
-					required: ["perfil", "visto", "coincide"],
-					propertyOrdering: ["perfil", "visto", "coincide"],
-				},
-			},
+			responseSchema: schema,
 		},
 		// Profile photos often show skin: without this many batches come back
 		// empty (blocked) and look like "nobody matched".
@@ -287,44 +229,46 @@ export async function geminiMatchBatch({
 	});
 	let limited = false;
 	for (let attempt = 0; attempt < 4; attempt += 1) {
-		if (shouldStop?.()) return unansweredAll();
+		if (shouldStop?.()) return { text: null, fatal: false, rateLimited: false };
 		try {
 			let response: Response | null = null;
-			for (const model of availableModels()) {
+			let refused = true;
+			for (const model of awakeModels()) {
 				response = await fetch(geminiEndpoint(gemini.apiKey, model), {
 					method: "POST",
 					headers: { "content-type": "application/json" },
 					body,
 				});
-				if (
-					response.status !== 429 &&
-					response.status !== 503 &&
-					response.status !== 404
-				)
-					break;
-				// Overloaded, out of quota or gone: let it rest, try the next.
+				refused = [429, 503, 404].includes(response.status);
+				if (!refused) break;
+				const why = await response.text().catch(() => "");
 				console.warn("[gemini]", model, "HTTP", response.status);
-				restingUntil.set(model, Date.now() + MODEL_REST_MS);
-				if (shouldStop?.()) return unansweredAll();
+				restingUntil.set(
+					model,
+					Date.now() + restFor(response.status, why),
+				);
+				if (shouldStop?.())
+					return { text: null, fatal: false, rateLimited: false };
 			}
-			if (
-				response === null ||
-				response.status === 429 ||
-				response.status === 503 ||
-				response.status === 404
-			) {
-				// Every model refused: the free tier recovers within a
-				// minute, so wait instead of losing the batch.
+			if (response === null || refused) {
+				// Every model refused. If some only need a moment, wait for
+				// it; if all are out for hours, there is nothing to wait for.
 				limited = true;
-				await sleep(15000);
+				const soonest = Math.min(
+					...MODELS.map((model) => restingUntil.get(model) ?? 0),
+				);
+				const wait = soonest - Date.now();
+				if (wait > 90_000) break;
+				await sleep(Math.max(5000, wait + 500));
 				continue;
 			}
 			limited = false;
 			if (!response.ok) {
 				console.error("[gemini] HTTP", response.status);
 				return {
-					...unansweredAll(),
+					text: null,
 					fatal: [400, 401, 403].includes(response.status),
+					rateLimited: false,
 				};
 			}
 			const json: unknown = await response.json();
@@ -342,32 +286,169 @@ export async function geminiMatchBatch({
 			const blocked = (
 				json as { promptFeedback?: { blockReason?: string } }
 			)?.promptFeedback?.blockReason;
-			const answer = blocked || text === "" ? null : readAnswer(text);
-			if (!answer) {
-				console.warn(
-					"[gemini] no answer for this batch",
-					blocked ?? "",
-				);
-				return unansweredAll();
+			if (blocked || text === "") {
+				console.warn("[gemini] no answer", blocked ?? "");
+				return { text: null, fatal: false, rateLimited: false };
 			}
-			for (const number of answer.matches) {
-				const id = order[number - 1];
-				if (id !== undefined && !result.matches.includes(id))
-					result.matches.push(id);
-			}
-			if (answer.answered) {
-				const answered = new Set(answer.answered);
-				order.forEach((id, index) => {
-					if (!answered.has(index + 1)) result.unanswered.push(id);
-				});
-			}
-			if (result.unanswered.length > 0) result.failed = true;
-			return result;
+			return { text, fatal: false, rateLimited: false };
 		} catch (error) {
 			console.error("[gemini] request failed", error);
 			// Likely offline for a moment (e.g. the phone switching networks).
 			await sleep(5000);
 		}
 	}
-	return { ...unansweredAll(), rateLimited: limited };
+	return { text: null, fatal: false, rateLimited: limited };
+}
+
+export type DescribeResult = {
+	/** The note written for each profile id. */
+	descriptions: Map<number, string>;
+	/** Ids nobody could describe (photo not fetched, no answer). */
+	unanswered: number[];
+	fatal: boolean;
+	rateLimited: boolean;
+};
+
+/**
+ * Look at the photos of a few profiles and write down, for each, what the
+ * person looks like. Done once per profile; searches read these notes.
+ */
+export async function geminiDescribeBatch({
+	batch,
+	shouldStop,
+}: {
+	batch: VisionCandidate[];
+	shouldStop?: () => boolean;
+}): Promise<DescribeResult> {
+	const result: DescribeResult = {
+		descriptions: new Map(),
+		unanswered: [],
+		fatal: false,
+		rateLimited: false,
+	};
+	const everyone = batch.map((candidate) => candidate.id);
+	if (!gemini.configured)
+		return { ...result, unanswered: everyone, fatal: true };
+	const order: number[] = [];
+	const images: unknown[] = [];
+	// Photos are fetched a few at a time, not one after another.
+	const fetched = await Promise.all(
+		batch.map(async (candidate) => {
+			const hashes = [
+				...new Set([candidate.mediaHash, ...(candidate.more ?? [])]),
+			].slice(0, PHOTOS_PER_PROFILE);
+			const photos = await Promise.all(
+				hashes.map((hash) => photoBase64(hash)),
+			);
+			return photos.filter((data): data is string => data !== null);
+		}),
+	);
+	if (shouldStop?.()) return { ...result, unanswered: everyone };
+	batch.forEach((candidate, index) => {
+		const photos = fetched[index] ?? [];
+		if (photos.length === 0) {
+			result.unanswered.push(candidate.id);
+			return;
+		}
+		// Each profile's photos go right after its own label, so the numbers
+		// in the answer can't get mixed up.
+		images.push({ text: `Perfil ${order.length + 1}:` });
+		for (const data of photos)
+			images.push({ inlineData: { mimeType: imageMimeType(data), data } });
+		order.push(candidate.id);
+	});
+	if (order.length === 0) return result;
+	const reply = await generate({
+		parts: [
+			{
+				text:
+					`Te paso fotos de ${order.length} perfiles; las de cada uno vienen después de su número ("Perfil N:") y pueden ser una o dos de la misma persona. ` +
+					`Para CADA perfil escribí una ficha en español, en una sola línea de hasta 45 palabras, con lo que se VE: ` +
+					`pelo (color real: rubio, castaño, negro, pelirrojo, canoso, teñido; largo; o rapado/calvo), ` +
+					`piel (blanca, trigueña, morena o negra), barba o bigote, vello corporal, ` +
+					`contextura (delgado, atlético, musculoso, promedio, robusto, gordo), edad aparente (por ejemplo "unos 25"), ` +
+					`tatuajes, piercings, anteojos, gorra, ropa, qué se ve (cara, torso desnudo, cuerpo entero, cola, desnudo), rasgos llamativos, lugar y objetos. ` +
+					`No inventes: lo que no se ve, decilo ("no se ve la cara", "pelo no visible"). Si no hay una persona, decí qué hay ("dibujo", "paisaje", "texto"). ` +
+					`Una entrada por perfil, con su número.`,
+			},
+			...images,
+		],
+		schema: {
+			type: "ARRAY",
+			items: {
+				type: "OBJECT",
+				properties: {
+					perfil: { type: "INTEGER" },
+					descripcion: { type: "STRING" },
+				},
+				required: ["perfil", "descripcion"],
+				propertyOrdering: ["perfil", "descripcion"],
+			},
+		},
+		shouldStop,
+	});
+	const found = reply.text === null ? null : readDescriptions(reply.text);
+	order.forEach((id, index) => {
+		const text = found?.get(index + 1);
+		if (text) result.descriptions.set(id, text);
+		else result.unanswered.push(id);
+	});
+	return { ...result, fatal: reply.fatal, rateLimited: reply.rateLimited };
+}
+
+export type PickResult = {
+	/** Ids whose note fits the search. */
+	matches: number[];
+	/** The request got an answer (else nobody here was checked). */
+	answered: boolean;
+	fatal: boolean;
+	rateLimited: boolean;
+};
+
+/** Which of these notes fit the search. Text only: many per request. */
+export async function geminiPickFromNotes({
+	query,
+	notes,
+	shouldStop,
+}: {
+	query: string;
+	notes: { id: number; text: string }[];
+	shouldStop?: () => boolean;
+}): Promise<PickResult> {
+	if (notes.length === 0)
+		return { matches: [], answered: true, fatal: false, rateLimited: false };
+	if (!gemini.configured)
+		return { matches: [], answered: false, fatal: true, rateLimited: false };
+	const list = notes
+		.map((note, index) => `${index + 1}. ${note.text.replace(/\s+/g, " ")}`)
+		.join("\n");
+	const reply = await generate({
+		parts: [
+			{
+				text:
+					`Abajo hay fichas numeradas: cada una describe lo que se ve en las fotos de un perfil. ` +
+					`Búsqueda: "${query}". ` +
+					`Devolvé los números de las fichas de las personas que cumplen la búsqueda, entendida como la diría alguien en Argentina hablando del aspecto de una persona: ` +
+					`"rubio" = pelo rubio (también rubio oscuro o teñido de rubio); "negro" = persona de piel negra (NO el color del pelo ni de la ropa); ` +
+					`"morocho" = pelo oscuro o piel morena; "colorado" = pelirrojo; "pelado" = calvo o rapado; "oso" = robusto y velludo; "twink" = joven, delgado y lampiño. ` +
+					`Incluí solo las fichas que lo dicen o lo dejan claro. Si la ficha no menciona ese rasgo o dice que no se ve, NO la incluyas. ` +
+					`Contestá solo la lista de números (vacía si ninguna cumple).\n\n` +
+					list,
+			},
+		],
+		schema: { type: "ARRAY", items: { type: "INTEGER" } },
+		shouldStop,
+	});
+	const answer = reply.text === null ? null : readAnswer(reply.text);
+	const matches: number[] = [];
+	for (const number of answer?.matches ?? []) {
+		const id = notes[number - 1]?.id;
+		if (id !== undefined && !matches.includes(id)) matches.push(id);
+	}
+	return {
+		matches,
+		answered: answer !== null,
+		fatal: reply.fatal,
+		rateLimited: reply.rateLimited,
+	};
 }

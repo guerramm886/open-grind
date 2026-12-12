@@ -19,7 +19,9 @@ const ALBUM_TYPES = new Set([
 	"ExpiringAlbumV2",
 	"AlbumShare",
 ]);
-const MAX_PAGES = 40;
+// The inbox comes about 50 chats a page: 40 pages stopped short of the
+// oldest chats of a long-time account, which then never got read.
+const MAX_PAGES = 200;
 const EVERY_MS = 30 * 60 * 1000;
 /** A scan asked for by the grid is skipped when the last one is this fresh. */
 const FRESH_MS = 2 * 60 * 1000;
@@ -27,7 +29,7 @@ const FRESH_MS = 2 * 60 * 1000;
  * Set once a scan got to the end of what it had to read. Only then does a page
  * of the inbox with nothing new mean the older pages are known too.
  */
-const FULL_PASS_KEY = "reply-status-full-pass-v1";
+const FULL_PASS_KEY = "reply-status-full-pass-v2";
 /** Passes in a row that may stay open because some chat could not be read. */
 const MAX_FAILED_PASSES = 3;
 const PAUSE_MS = 200;
