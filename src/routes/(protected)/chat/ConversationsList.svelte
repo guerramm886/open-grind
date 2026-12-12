@@ -1,3 +1,59 @@
+<script lang="ts" module>
+	import {
+		getProfile,
+		mergeProfileEditIntoCaches,
+	} from "$lib/api/users/profiles";
+
+	// Ages for the chat list's age filter. Kept here, outside the component,
+	// so opening the list again does not start from nothing. null is someone
+	// who hides their age; a lookup that failed is not kept (it is tried
+	// again later, a few times at most).
+	const AGE_LOOKUP_TRIES = 3;
+	const AGE_RETRY_MS = 30_000;
+	let ages = $state.raw<Record<number, number | null>>({});
+	const ageQueue: number[] = [];
+	const ageQueued = new Set<number>();
+	const ageFailures = new Map<number, { count: number; at: number }>();
+	let ageWorkers = 0;
+	function ensureAge(profileId: number) {
+		if (profileId in ages || ageQueued.has(profileId)) return;
+		const failure = ageFailures.get(profileId);
+		if (
+			failure &&
+			(failure.count >= AGE_LOOKUP_TRIES ||
+				Date.now() - failure.at < AGE_RETRY_MS)
+		)
+			return;
+		ageQueued.add(profileId);
+		ageQueue.push(profileId);
+		while (ageWorkers < 3 && ageQueue.length > 0) {
+			ageWorkers += 1;
+			void (async () => {
+				for (
+					let id = ageQueue.shift();
+					id !== undefined;
+					id = ageQueue.shift()
+				) {
+					try {
+						const age = (await getProfile(id)).age ?? null;
+						ages = { ...ages, [id]: age };
+						ageFailures.delete(id);
+					} catch {
+						// Still unknown (not "hides their age"): asked again
+						// the next time the list needs it.
+						ageFailures.set(id, {
+							count: (ageFailures.get(id)?.count ?? 0) + 1,
+							at: Date.now(),
+						});
+					}
+					ageQueued.delete(id);
+				}
+				ageWorkers -= 1;
+			})();
+		}
+	}
+</script>
+
 <script lang="ts">
 	import { onDestroy, tick, untrack } from "svelte";
 	import { toast } from "svelte-sonner";
@@ -6,21 +62,16 @@
 		addFavoriteUser,
 		removeFavoriteUser,
 	} from "$lib/api/users/favorites";
-	import {
-		getProfile,
-		mergeProfileEditIntoCaches,
-	} from "$lib/api/users/profiles";
-	import { ExtraFiltersState } from "$lib/grid/extra-filters.svelte";
-	import { receivedArchive } from "$lib/received/archive.svelte";
-	import { messageSearch } from "$lib/chat/message-search.svelte";
-
 	import { getConversations } from "$lib/chat/conversations-context.svelte";
+	import { messageSearch } from "$lib/chat/message-search.svelte";
 	import ApiErrorDisplay from "$lib/components/feedback/ApiErrorDisplay.svelte";
 	import DataRefreshControl from "$lib/components/feedback/DataRefreshControl.svelte";
 	import ScrollToTopButton from "$lib/components/shared/ScrollToTopButton.svelte";
 	import Skeleton from "$lib/components/ui/skeleton/skeleton.svelte";
+	import { ExtraFiltersState } from "$lib/grid/extra-filters.svelte";
 	import { swipeDecisions } from "$lib/grid/swipe-decisions.svelte";
 	import { dismissOnBackGesture } from "$lib/platform/back-gesture-event.svelte";
+	import { receivedArchive } from "$lib/received/archive.svelte";
 	import { below } from "$lib/util/breakpoints.svelte";
 	import { leaveDeletedPages } from "$lib/util/deleted-pages";
 	import { restoreScrollOnce } from "$lib/util/scroll-restore.svelte";
@@ -121,37 +172,20 @@
 		/* Storage may be unavailable. */
 	}
 	$effect(() => {
-		const value = JSON.stringify({ on: ageFilterOn, min: ageMin, max: ageMax });
+		const value = JSON.stringify({
+			on: ageFilterOn,
+			min: ageMin,
+			max: ageMax,
+		});
 		try {
 			localStorage.setItem(ageKey, value);
 		} catch {
 			/* Keep it for this session. */
 		}
 	});
-	let ages = $state.raw<Record<number, number | null>>({});
-	const ageQueue: number[] = [];
-	const ageQueued = new Set<number>();
-	let ageWorkers = 0;
-	function ensureAge(profileId: number) {
-		if (profileId in ages || ageQueued.has(profileId)) return;
-		ageQueued.add(profileId);
-		ageQueue.push(profileId);
-		while (ageWorkers < 3 && ageQueue.length > 0) {
-			ageWorkers += 1;
-			void (async () => {
-				for (let id = ageQueue.shift(); id !== undefined; id = ageQueue.shift()) {
-					let age: number | null = null;
-					try {
-						age = (await getProfile(id)).age ?? null;
-					} catch {
-						/* unknown */
-					}
-					ages = { ...ages, [id]: age };
-				}
-				ageWorkers -= 1;
-			})();
-		}
-	}
+	// The age boxes give null (not a number) while empty: the bound stands in.
+	const ageBound = (value: unknown, fallback: number) =>
+		typeof value === "number" && Number.isFinite(value) ? value : fallback;
 	$effect(() => {
 		if (!ageFilterOn) return;
 		for (const entry of conversations.entries) {
@@ -204,13 +238,16 @@
 			});
 		}
 		if (ageFilterOn) {
+			const min = ageBound(ageMin, 18);
+			const max = ageBound(ageMax, 99);
 			base = base.filter((entry) => {
 				const profileId = entry.data.participants[0]?.profileId;
 				if (profileId === undefined) return false;
 				const age = ages[profileId];
-				return (
-					age !== null && age !== undefined && age >= ageMin && age <= ageMax
-				);
+				// Not looked up yet (or the lookup failed): they stay until
+				// it is known. Someone who hides their age (null) is left out.
+				if (age === undefined) return true;
+				return age !== null && age >= min && age <= max;
 			});
 		}
 		const query = searchQuery.trim().toLowerCase();
@@ -355,11 +392,14 @@
 		}),
 	);
 	const allStarred = $derived(
-		selectedPeople.length > 0 && selectedPeople.every((person) => person.favorite),
+		selectedPeople.length > 0 &&
+			selectedPeople.every((person) => person.favorite),
 	);
 	const allCrossed = $derived(
 		selectedPeople.length > 0 &&
-			selectedPeople.every((person) => swipeDecisions.isNope(person.profileId)),
+			selectedPeople.every((person) =>
+				swipeDecisions.isNope(person.profileId),
+			),
 	);
 	let lastBatch = $state<Batch | null>(null);
 	let batchBusy = $state(false);
@@ -431,7 +471,8 @@
 		);
 		// Crossing deletes their saved photos for good, so ask first.
 		const saved = targets.reduce(
-			(sum, person) => sum + receivedArchive.archivedCount(person.conversationId),
+			(sum, person) =>
+				sum + receivedArchive.archivedCount(person.conversationId),
 			0,
 		);
 		if (saved > 0) crossConfirm = { people: targets.length, saved };
@@ -540,7 +581,9 @@
 		aria-modal="true"
 	>
 		<div class="w-full max-w-sm rounded-2xl bg-popover p-4 text-sm">
-			<p class="font-semibold">¿Cruzar a {people(crossConfirm.people)}?</p>
+			<p class="font-semibold">
+				¿Cruzar a {people(crossConfirm.people)}?
+			</p>
 			<p class="mt-1 text-muted-foreground">
 				Se borran las {crossConfirm.saved} fotos/videos que guardaste de esas
 				personas. Eso no se puede deshacer.
@@ -612,7 +655,10 @@
 					class="min-h-overscrollable flex shrink-0 flex-col gap-1 pb-nav-clear"
 				>
 					{#if typedQuery.length >= 3}
-						<section class="flex flex-col gap-1 pb-2" aria-label="En los mensajes">
+						<section
+							class="flex flex-col gap-1 pb-2"
+							aria-label="En los mensajes"
+						>
 							<p class="px-1 text-xs text-muted-foreground">
 								{#if messageHits.length > 0}
 									En los mensajes ({messageHits.length})
@@ -630,13 +676,22 @@
 									href="/chat/{hit.conversationId}"
 									class="flex flex-col rounded-xl bg-input/30 px-3 py-2 hover:bg-input/50"
 								>
-									<span class="flex items-baseline justify-between gap-2">
-										<span class="truncate text-sm font-semibold">{hit.name}</span>
-										<span class="shrink-0 text-xs text-muted-foreground">
+									<span
+										class="flex items-baseline justify-between gap-2"
+									>
+										<span
+											class="truncate text-sm font-semibold"
+											>{hit.name}</span
+										>
+										<span
+											class="shrink-0 text-xs text-muted-foreground"
+										>
 											{hitDate(hit.at)}
 										</span>
 									</span>
-									<span class="line-clamp-2 text-sm text-muted-foreground">
+									<span
+										class="line-clamp-2 text-sm text-muted-foreground"
+									>
 										{hit.mine ? "Vos: " : ""}{hit.snippet}
 									</span>
 								</a>

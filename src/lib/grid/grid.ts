@@ -32,7 +32,8 @@ export type RenderedGridProfile = {
 	seen: number | null;
 	isFavorite: boolean;
 	isVisiting: boolean;
-	isPopular: boolean;
+	/** null: not known (loaded without the cascade, which is what tells). */
+	isPopular: boolean | null;
 	hasChattedInLast24Hrs: boolean;
 };
 
@@ -41,6 +42,8 @@ export type LazyGridProfile = {
 	id: number;
 	unread: number | null;
 	isVisiting: boolean;
+	/** Only when the cascade said so; loading the profile does not tell. */
+	isPopular?: boolean;
 };
 
 export type GridProfile = RenderedGridProfile | LazyGridProfile;
@@ -49,12 +52,16 @@ function lazyProfile(profile: {
 	profileId: number;
 	unreadCount?: number | null;
 	isVisiting?: boolean | null;
+	isPopular?: boolean | null;
 }): LazyGridProfile {
 	return {
 		type: "lazy",
 		id: profile.profileId,
 		unread: profile.unreadCount ?? null,
 		isVisiting: profile.isVisiting ?? false,
+		...(typeof profile.isPopular === "boolean" && {
+			isPopular: profile.isPopular,
+		}),
 	};
 }
 
@@ -204,8 +211,9 @@ function renderedFrom(
 		seen: resolved.seen,
 		isFavorite: resolved.isFavorite,
 		isVisiting: profile.isVisiting,
-		// getProfiles does not carry the cascade's popularity flag.
-		isPopular: false,
+		// getProfiles does not carry the cascade's popularity flag: keep what
+		// the cascade said for this tile, else it stays unknown (not "no").
+		isPopular: profile.isPopular ?? null,
 		hasChattedInLast24Hrs:
 			resolved.lastChatTimestamp !== null &&
 			now() - resolved.lastChatTimestamp < 24 * 60 * 60 * 1000,

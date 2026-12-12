@@ -1,32 +1,32 @@
 <script lang="ts">
-	import { uniqueBy } from "$lib/util/unique-by";
 	import { onMount, untrack } from "svelte";
 
 	import { showErrorToast } from "$lib/api/error-toast";
-	import {
-		goOnlineUntilClosed,
-		invisibleNow,
-	} from "$lib/presence/presence-gate";
+	import { getMyAlbums, shareAlbum } from "$lib/api/messaging/albums";
 	import {
 		type DrawerMedia,
 		getAllDrawerMedia,
 	} from "$lib/api/messaging/drawer";
-	import { getMyAlbums, shareAlbum } from "$lib/api/messaging/albums";
 	import { sendMessage } from "$lib/api/messaging/messages";
-	import { albumDisplayName } from "$lib/components/album/album";
-	import { replyStatus } from "$lib/grid/reply-status.svelte";
-	import type { MyAlbum } from "$lib/model/messaging/albums";
 	import {
 		addFavoriteUser,
 		removeFavoriteUser,
 	} from "$lib/api/users/favorites";
+	import { albumDisplayName } from "$lib/components/album/album";
 	import ApiErrorDisplay from "$lib/components/feedback/ApiErrorDisplay.svelte";
 	import PagingSentinel from "$lib/components/shared/PagingSentinel.svelte";
 	import { gridState } from "$lib/grid/grid-state.svelte";
+	import { replyStatus } from "$lib/grid/reply-status.svelte";
 	import { swipeDecisions } from "$lib/grid/swipe-decisions.svelte";
 	import { isWebServer } from "$lib/platform/os";
+	import {
+		goOnlineUntilClosed,
+		invisibleNow,
+	} from "$lib/presence/presence-gate";
 	import { proxyMediaUrl } from "$lib/util/media";
+	import { uniqueBy } from "$lib/util/unique-by";
 	import { virtualGrid } from "$lib/util/virtual-grid.svelte";
+	import type { MyAlbum } from "$lib/model/messaging/albums";
 	import EmptyGrid from "./EmptyGrid.svelte";
 	import GridCellSkeleton from "./GridCellSkeleton.svelte";
 	import GridProfileMiniCard from "./GridProfileMiniCard.svelte";
@@ -132,6 +132,8 @@
 							? { type: "Image", body: { mediaId: item.mediaId } }
 							: { type: "Text", body: { text: item.text ?? "" } },
 				});
+				// The chat filters know at once that the last word is ours.
+				replyStatus.markSent(item.id);
 			} catch (error) {
 				console.error(error);
 				failed.push(item);
@@ -302,6 +304,26 @@
 		void gridState.refresh();
 	}
 
+	// The chat filters show what the last reading of the chats saw: read them
+	// again when the grid opens with one on, or when one is turned on (never
+	// two readings at once, and not when the last one is a couple of minutes
+	// old at most).
+	$effect(() => {
+		if (!gridState.extra.needsChats) return;
+		void gridState.extra.activeCount;
+		void gridState.extra.showOnly;
+		untrack(() => replyStatus.scanIfStale());
+	});
+
+	// Search filters the tile can't answer (position, body, height…): read
+	// that from each loaded profile, so they filter even when the server
+	// skips them.
+	$effect(() => {
+		void gridState.filters.value;
+		void gridState.items;
+		untrack(() => void gridState.loadFilterDetails());
+	});
+
 	// "Mostrar solo a los que les hablé… sin álbum": bring them in from the
 	// chats, even when they aren't among the nearby profiles.
 	$effect(() => {
@@ -323,10 +345,12 @@
 			gridState.cancelDescriptionSearch();
 			return;
 		}
-		const timer = setTimeout(
-			() => void gridState.searchLoadedDescriptions(ids),
-			500,
-		);
+		const timer = setTimeout(() => {
+			// Placeholders can't be matched by name or photo: load them now
+			// instead of leaving them mixed in with the results.
+			void gridState.resolveAllLazy();
+			void gridState.searchLoadedDescriptions(ids);
+		}, 500);
 		return () => {
 			clearTimeout(timer);
 			gridState.cancelDescriptionSearch();

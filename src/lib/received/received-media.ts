@@ -187,13 +187,19 @@ export async function saveProfilePhotos({
 			mediaHash: profile.medias[0]?.mediaHash ?? null,
 		});
 	const missing = profile.medias
-		.map((media) => profilePhotoItem(conversationId, profileId, media.mediaHash))
+		.map((media) =>
+			profilePhotoItem(conversationId, profileId, media.mediaHash),
+		)
 		.filter((item) => !receivedArchive.isArchived(item.id));
 	if (missing.length === 0) return 0;
-	const saved = await receivedArchive.saveMany(missing.map(archivableFromItem));
+	const saved = await receivedArchive.saveMany(
+		missing.map(archivableFromItem),
+	);
 	// Some didn't save: say so, so the caller tries again soon.
 	if (saved < missing.length)
-		throw new Error(`No se pudieron guardar ${missing.length - saved} fotos`);
+		throw new Error(
+			`No se pudieron guardar ${missing.length - saved} fotos`,
+		);
 	return saved;
 }
 
@@ -334,12 +340,42 @@ async function wholeConversation(
 			break;
 		}
 		const before = byId.size;
-		for (const message of page.messages) byId.set(message.messageId, message);
+		for (const message of page.messages)
+			byId.set(message.messageId, message);
 		const next = page.messages.at(-1)?.messageId;
-		if (next === undefined || next === pageKey || byId.size === before) break;
+		if (next === undefined || next === pageKey || byId.size === before)
+			break;
 		pageKey = next;
 	}
 	return [...byId.values()];
+}
+
+/**
+ * What is already saved in the app from this person, with no request to
+ * Grindr: shown at once while the chat is read again, and on its own when the
+ * conversation can no longer be read. Null when nothing is saved.
+ */
+export function savedReceivedMedia(
+	conversationId: string,
+): ReceivedMediaResult | null {
+	const saved = archivedOnlyItems(conversationId, new Set());
+	if (saved.length === 0) return null;
+	const profileId = saved.find((item) => item.profileId !== null)?.profileId;
+	const person = receivedArchive
+		.savedPeople()
+		.find((entry) => entry.conversationId === conversationId);
+	return {
+		profile:
+			typeof profileId === "number"
+				? {
+						profileId,
+						name: person?.name ?? null,
+						distance: null,
+						mediaHash: person?.mediaHash ?? null,
+					}
+				: null,
+		items: saved,
+	};
 }
 
 export async function loadReceivedMedia({
@@ -354,25 +390,9 @@ export async function loadReceivedMedia({
 		page = await getConversationMessages({ conversationId });
 	} catch (error) {
 		// The conversation may be gone; still show what we saved from it.
-		const saved = archivedOnlyItems(conversationId, new Set());
-		if (saved.length === 0) throw error;
-		const profileId = saved.find((item) => item.profileId !== null)
-			?.profileId;
-		const person = receivedArchive
-			.savedPeople()
-			.find((entry) => entry.conversationId === conversationId);
-		return {
-			profile:
-				typeof profileId === "number"
-					? {
-							profileId,
-							name: person?.name ?? null,
-							distance: null,
-							mediaHash: person?.mediaHash ?? null,
-						}
-					: null,
-			items: saved,
-		};
+		const saved = savedReceivedMedia(conversationId);
+		if (saved === null) throw error;
+		return saved;
 	}
 	const profile: ReceivedProfile = {
 		profileId: page.profile.profileId,

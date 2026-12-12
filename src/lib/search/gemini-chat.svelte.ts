@@ -33,14 +33,14 @@ const TOOLS = [
 			{
 				name: SEARCH_TOOL,
 				description:
-					"Encola una búsqueda entre las miniaturas de los perfiles cargados en la cuadrícula. Devuelve si quedó encolada.",
+					"Encola una búsqueda entre las fotos de los perfiles cargados en la cuadrícula. Devuelve si quedó encolada.",
 				parameters: {
 					type: "OBJECT",
 					properties: {
 						descripcion: {
 							type: "STRING",
 							description:
-								"Descripción visual corta de lo que hay que buscar en las fotos, por ejemplo: hombre de pelo oscuro, barba corta y tatuajes en el brazo.",
+								"Descripción visual corta de lo que hay que buscar en las fotos, solo con los rasgos que pidió el usuario y sin agregar otros, por ejemplo: pelo rubio; o: pelo oscuro, barba corta y tatuajes en el brazo.",
 						},
 					},
 					required: ["descripcion"],
@@ -50,13 +50,15 @@ const TOOLS = [
 	},
 ];
 
-function runSearch(description: string): string {
+async function runSearch(description: string): Promise<string> {
 	const query = description.trim();
 	if (query === "") return "La descripción estaba vacía; no se encoló nada.";
-	const outcome = gridState.queuePhotoSearch({
+	// Full-size photos: on the thumbnails Gemini missed plain things like
+	// hair colour.
+	const outcome = await gridState.queuePhotoSearch({
 		query,
 		radiusMetres: null,
-		thumbs: true,
+		thumbs: false,
 	});
 	if (outcome === "added")
 		return "Búsqueda encolada. Corre en segundo plano; los resultados se ven en la lupa de la cuadrícula.";
@@ -106,16 +108,22 @@ class GeminiChat {
 							? `Siguen ${images} imágenes visibles, de la más grande a la más chica.`
 							: "No hay imágenes visibles."),
 				});
-				for (const image of screen.images) parts.push({ inlineData: image });
+				for (const image of screen.images)
+					parts.push({ inlineData: image });
 			}
 			parts.push({ text: question });
 			if (generation !== this.#generation) return;
-			this.turns = [...this.turns, { role: "user", text: question, images }];
+			this.turns = [
+				...this.turns,
+				{ role: "user", text: question, images },
+			];
 			// Only the newest screen travels with the request; older screenshots
 			// would just bloat it.
 			for (const content of this.#history)
 				content.parts = content.parts.map((part) =>
-					"inlineData" in part ? { text: "[imagen anterior omitida]" } : part,
+					"inlineData" in part
+						? { text: "[imagen anterior omitida]" }
+						: part,
 				);
 			this.#history.push({ role: "user", parts });
 
@@ -125,25 +133,41 @@ class GeminiChat {
 				if (generation !== this.#generation) return;
 				if (reply === null) return;
 				this.#history.push(reply);
-				const call = reply.parts.find((part) => "functionCall" in part) as
-					| { functionCall: { name?: string; args?: { descripcion?: string } } }
+				const call = reply.parts.find(
+					(part) => "functionCall" in part,
+				) as
+					| {
+							functionCall: {
+								name?: string;
+								args?: { descripcion?: string };
+							};
+					  }
 					| undefined;
 				const spoken = reply.parts
-					.map((part) => (typeof part.text === "string" ? part.text : ""))
+					.map((part) =>
+						typeof part.text === "string" ? part.text : "",
+					)
 					.join("")
 					.trim();
 				if (spoken !== "")
-					this.turns = [...this.turns, { role: "model", text: spoken }];
+					this.turns = [
+						...this.turns,
+						{ role: "model", text: spoken },
+					];
 				if (!call) {
 					if (spoken === "")
 						this.turns = [
 							...this.turns,
-							{ role: "info", text: "Gemini no devolvió respuesta." },
+							{
+								role: "info",
+								text: "Gemini no devolvió respuesta.",
+							},
 						];
 					return;
 				}
 				const description = call.functionCall.args?.descripcion ?? "";
-				const result = runSearch(description);
+				const result = await runSearch(description);
+				if (generation !== this.#generation) return;
 				this.turns = [
 					...this.turns,
 					{ role: "info", text: `🔍 «${description}» — ${result}` },
@@ -196,7 +220,10 @@ class GeminiChat {
 			return null;
 		}
 		const json = (await response.json()) as {
-			candidates?: { content?: { parts?: Part[] }; finishReason?: string }[];
+			candidates?: {
+				content?: { parts?: Part[] };
+				finishReason?: string;
+			}[];
 			promptFeedback?: { blockReason?: string };
 		};
 		const parts = json.candidates?.[0]?.content?.parts;

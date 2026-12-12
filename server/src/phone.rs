@@ -377,8 +377,33 @@ pub async fn put_item(
 	}
 }
 
-/// One stored file, for the phone to take.
-pub async fn get_item(State(app): State<App>, Path(file_name): Path<String>) -> Response {
+/// `bytes=a-b`, `bytes=a-` or `bytes=-n` against a file of `size` bytes.
+fn wanted_range(spec: &str, size: u64) -> Option<(u64, u64)> {
+	let spec = spec.strip_prefix("bytes=")?;
+	let (start, end) = spec.split_once('-')?;
+	let last = size.checked_sub(1)?;
+	let (from, to) = if start.is_empty() {
+		let suffix: u64 = end.parse().ok()?;
+		(size.saturating_sub(suffix), last)
+	} else {
+		let from: u64 = start.parse().ok()?;
+		let to = if end.is_empty() {
+			last
+		} else {
+			end.parse::<u64>().ok()?.min(last)
+		};
+		(from, to)
+	};
+	(from <= to && from < size).then_some((from, to))
+}
+
+/// One stored file, for the phone to take (whole) or for the page to show
+/// (a video player asks for pieces with `Range`).
+pub async fn get_item(
+	State(app): State<App>,
+	Path(file_name): Path<String>,
+	headers: axum::http::HeaderMap,
+) -> Response {
 	let path = match crate::archive::stored_path(&app, &file_name) {
 		Ok(path) => path,
 		Err(error) => return (StatusCode::BAD_REQUEST, error).into_response(),
@@ -389,35 +414,59 @@ pub async fn get_item(State(app): State<App>, Path(file_name): Path<String>) -> 
 	};
 	// The real type, so the "Baúl" page can show it (the phone ignores it).
 	let content_type = {
-		use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
+		use tokio::io::AsyncReadExt as _;
 		let mut head = [0u8; 16];
 		let read = file.read(&mut head).await.unwrap_or(0);
-		if file.seek(std::io::SeekFrom::Start(0)).await.is_err() {
-			return fail("no se pudo leer el archivo");
-		}
 		crate::media::sniff(&head[..read])
 	};
 	// The size goes along, so a cut transfer fails instead of arriving short.
-	let length = match file.metadata().await {
+	let size = match file.metadata().await {
 		Ok(metadata) if metadata.len() > 0 => metadata.len(),
 		_ => return (StatusCode::NOT_FOUND, "vacío").into_response(),
 	};
-	let stream = futures::stream::unfold(file, |mut file| async move {
+	// Without `Range` (the phone's sync) the whole file goes, as always.
+	let range = headers
+		.get(axum::http::header::RANGE)
+		.and_then(|value| value.to_str().ok())
+		.and_then(|spec| wanted_range(spec, size));
+	let (from, to) = range.unwrap_or((0, size - 1));
+	let length = to - from + 1;
+	{
+		use tokio::io::AsyncSeekExt as _;
+		if file.seek(std::io::SeekFrom::Start(from)).await.is_err() {
+			return fail("no se pudo leer el archivo");
+		}
+	}
+	let stream = futures::stream::unfold((file, length), |(mut file, left)| async move {
 		use tokio::io::AsyncReadExt as _;
-		let mut buffer = vec![0u8; 256 * 1024];
+		if left == 0 {
+			return None;
+		}
+		let want = usize::try_from(left.min(256 * 1024)).unwrap_or(256 * 1024);
+		let mut buffer = vec![0u8; want];
 		match file.read(&mut buffer).await {
 			Ok(0) => None,
 			Ok(read) => {
 				buffer.truncate(read);
-				Some((Ok::<_, std::io::Error>(buffer), file))
+				Some((Ok::<_, std::io::Error>(buffer), (file, left - read as u64)))
 			}
-			Err(error) => Some((Err(error), file)),
+			Err(error) => Some((Err(error), (file, 0))),
 		}
 	});
-	Response::builder()
+	let mut builder = Response::builder()
+		.status(if range.is_some() {
+			StatusCode::PARTIAL_CONTENT
+		} else {
+			StatusCode::OK
+		})
 		.header("content-type", content_type)
 		.header("content-length", length)
-		.header("cache-control", "private, max-age=86400")
+		.header("accept-ranges", "bytes")
+		.header("cache-control", "private, max-age=86400");
+	if range.is_some() {
+		builder = builder.header("content-range", format!("bytes {from}-{to}/{size}"));
+	}
+	builder
 		.body(Body::from_stream(stream))
 		.unwrap_or_else(|error| fail(error))
 }

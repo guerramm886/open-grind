@@ -12,14 +12,14 @@
 		addFavoriteUser,
 		removeFavoriteUser,
 	} from "$lib/api/users/favorites";
+	import { otherParticipant } from "$lib/chat/conversation-id";
 	import BackLink from "$lib/components/navigation/BackLink.svelte";
-	import { isWebServer } from "$lib/platform/os";
 	import DistanceFormatted from "$lib/components/profile/DistanceFormatted.svelte";
 	import UserAvatar from "$lib/components/profile/UserAvatar.svelte";
 	import ProgressiveBlur from "$lib/components/shared/ProgressiveBlur.svelte";
 	import { Skeleton } from "$lib/components/ui/skeleton";
-	import { otherParticipant } from "$lib/chat/conversation-id";
 	import { swipeDecisions } from "$lib/grid/swipe-decisions.svelte";
+	import { isWebServer } from "$lib/platform/os";
 	import { receivedArchive } from "$lib/received/archive.svelte";
 	import {
 		getCachedReceived,
@@ -30,6 +30,7 @@
 		ensureAlbumSavedLocally,
 		loadReceivedMedia,
 		type ReceivedMediaResult,
+		savedReceivedMedia,
 	} from "$lib/received/received-media";
 	import {
 		GALLERY_FOLDER,
@@ -125,7 +126,9 @@
 			loading = false;
 		} else {
 			loading = true;
-			result = null;
+			// What is already saved in the app shows at once; reading the
+			// whole chat again (slow on long chats) fills in the rest.
+			result = untrack(() => savedReceivedMedia(id));
 		}
 		loadError = false;
 		let alive = true;
@@ -133,7 +136,18 @@
 			.then((loaded) => {
 				if (!alive) return;
 				setCachedReceived(id, loaded);
+				// Keep the viewer on the same photo when the list changes
+				// under it.
+				const viewing = untrack(() =>
+					viewIndex >= 0 ? result?.items[viewIndex]?.id : undefined,
+				);
 				result = loaded;
+				if (viewing !== undefined) {
+					const at = loaded.items.findIndex(
+						(item) => item.id === viewing,
+					);
+					if (at !== -1) viewIndex = at;
+				}
 				// When they last SENT something (profile photos have no date).
 				const mediaAt = loaded.items.reduce(
 					(max, item) =>
@@ -167,7 +181,10 @@
 			})
 			.catch((error: unknown) => {
 				console.error(error);
-				if (alive && !cached) loadError = true;
+				// With saved copies on screen, a failed reload must not
+				// replace them with an error.
+				if (alive && !cached && untrack(() => result === null))
+					loadError = true;
 			})
 			.finally(() => {
 				if (alive) loading = false;
@@ -377,7 +394,8 @@
 	let dragStartX: number | null = null;
 	let dragStartY = 0;
 	function onGridPointerDown(event: PointerEvent) {
-		if (!onPc || event.pointerType !== "mouse" || event.button !== 0) return;
+		if (!onPc || event.pointerType !== "mouse" || event.button !== 0)
+			return;
 		dragStartX = event.clientX;
 		dragStartY = event.clientY;
 	}
@@ -409,7 +427,8 @@
 			if (viewIndex !== -1 || event.defaultPrevented) return;
 			if (event.altKey || event.ctrlKey || event.metaKey) return;
 			const target = event.target as HTMLElement | null;
-			if (target?.closest("input, textarea, [contenteditable='true']")) return;
+			if (target?.closest("input, textarea, [contenteditable='true']"))
+				return;
 			if (event.key === "ArrowRight") goAdjacentGrid(1);
 			else if (event.key === "ArrowLeft") goAdjacentGrid(-1);
 			else return;
@@ -489,7 +508,9 @@
 		{/if}
 		<button
 			type="button"
-			aria-label={isFavorite ? "Quitar de favoritos" : "Agregar a favoritos"}
+			aria-label={isFavorite
+				? "Quitar de favoritos"
+				: "Agregar a favoritos"}
 			aria-checked={isFavorite}
 			role="switch"
 			disabled={!result?.profile || favoriting}
@@ -499,9 +520,12 @@
 			<StarIcon
 				weight={isFavorite ? "fill" : "bold"}
 				class={[
-				"size-5",
-				{ "text-yellow-400": isFavorite, "text-white": !isFavorite },
-			]}
+					"size-5",
+					{
+						"text-yellow-400": isFavorite,
+						"text-white": !isFavorite,
+					},
+				]}
 			/>
 		</button>
 		<button
@@ -553,7 +577,8 @@
 			{/if}
 		</button>
 		<span class="text-2xs text-muted-foreground">
-			Todo en Galería › {GALLERY_FOLDER} › {result?.profile?.name || "su carpeta"}
+			Todo en Galería › {GALLERY_FOLDER} › {result?.profile?.name ||
+				"su carpeta"}
 		</span>
 	</div>
 	{#if savingAll || saveResult}
@@ -584,7 +609,7 @@
 >
 	<div class="pull-scroller">
 		<div
-			class="mx-auto min-h-overscrollable mt-14 w-full max-w-120 lg:max-w-400 px-2 pt-header-clear-16 pb-nav-clear"
+			class="mx-auto min-h-overscrollable mt-14 w-full max-w-120 px-2 pt-header-clear-16 pb-nav-clear lg:max-w-400"
 		>
 			{#if !receivedArchive.supported}
 				<p
@@ -595,7 +620,9 @@
 				</p>
 			{/if}
 			{#if loading && !result}
-				<div class="grid grid-cols-3 gap-1 sm:grid-cols-4 lg:grid-cols-6 2xl:grid-cols-8">
+				<div
+					class="grid grid-cols-3 gap-1 sm:grid-cols-4 lg:grid-cols-6 2xl:grid-cols-8"
+				>
 					{#each Array(9)}
 						<Skeleton class="aspect-square rounded-none" />
 					{/each}
@@ -647,26 +674,29 @@
 									class="flex flex-col gap-2 rounded-xl bg-secondary/60 p-2.5"
 								>
 									<p class="text-xs font-medium">
-										Este álbum ocupa uno de tus lugares en Grindr.
+										Este álbum ocupa uno de tus lugares en
+										Grindr.
 									</p>
 									<p class="text-2xs text-muted-foreground">
-										Grindr no deja quitarlo desde esta app. Tocá
-										“Guardar copia completa” y, cuando confirme,
-										quitalo desde la app oficial de Grindr: acá lo
-										vas a seguir viendo.
+										Grindr no deja quitarlo desde esta app.
+										Tocá “Guardar copia completa” y, cuando
+										confirme, quitalo desde la app oficial
+										de Grindr: acá lo vas a seguir viendo.
 									</p>
 									<div class="flex justify-end gap-2">
 										<button
 											type="button"
 											class="rounded-full bg-secondary px-3 py-1.5 text-xs font-medium"
-											onclick={() => (confirmingAlbum = null)}
+											onclick={() =>
+												(confirmingAlbum = null)}
 										>
 											Cancelar
 										</button>
 										<button
 											type="button"
 											class="rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground"
-											onclick={() => void keepOnlyLocal(album)}
+											onclick={() =>
+												void keepOnlyLocal(album)}
 										>
 											Guardar copia completa
 										</button>
@@ -676,7 +706,9 @@
 						{/each}
 					</div>
 				{/if}
-				<div class="grid grid-cols-3 gap-1 sm:grid-cols-4 lg:grid-cols-6 2xl:grid-cols-8">
+				<div
+					class="grid grid-cols-3 gap-1 sm:grid-cols-4 lg:grid-cols-6 2xl:grid-cols-8"
+				>
 					{#each result.items as item, i (item.id)}
 						<ReceivedTile {item} onOpen={() => (viewIndex = i)} />
 					{/each}

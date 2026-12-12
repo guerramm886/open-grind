@@ -22,6 +22,9 @@
 	let src = $state<string | null>(null);
 	let downloading = $state(false);
 	let saveNote = $state<string | null>(null);
+	// The saved video the player couldn't open from the app's store: it is
+	// shown from a copy instead.
+	let directFailedFor = $state<string | null>(null);
 
 	$effect(() => {
 		const item = current;
@@ -30,7 +33,15 @@
 			return;
 		}
 		let alive = true;
-		if (receivedArchive.isArchived(item.id)) {
+		const direct =
+			receivedArchive.isArchived(item.id) && directFailedFor !== item.id
+				? receivedArchive.displayUrl(item.id)
+				: null;
+		if (direct) {
+			// Straight from the app's store: a saved video starts playing
+			// without being copied whole first.
+			src = direct;
+		} else if (receivedArchive.isArchived(item.id)) {
 			void receivedArchive.objectUrl(item.id).then((url) => {
 				if (alive) src = url ?? item.url;
 			});
@@ -195,7 +206,10 @@
 		const [a, b] = fingers(event);
 		if (a && b) {
 			pinchFrom = {
-				distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY),
+				distance: Math.hypot(
+					a.clientX - b.clientX,
+					a.clientY - b.clientY,
+				),
 				zoom,
 				midX: (a.clientX + b.clientX) / 2,
 				midY: (a.clientY + b.clientY) / 2,
@@ -308,10 +322,13 @@
 			return;
 		}
 		if (edgeTimer !== null) clearTimeout(edgeTimer);
-		edgeTimer = setTimeout(() => {
-			edgeTimer = null;
-			if (!zoomed) go(delta);
-		}, onPc ? 0 : 300);
+		edgeTimer = setTimeout(
+			() => {
+				edgeTimer = null;
+				if (!zoomed) go(delta);
+			},
+			onPc ? 0 : 300,
+		);
 	}
 
 	async function download() {
@@ -443,6 +460,13 @@
 				controls
 				autoplay
 				playsinline
+				onerror={() => {
+					if (
+						receivedArchive.isArchived(current.id) &&
+						receivedArchive.displayUrl(current.id) === src
+					)
+						directFailedFor = current.id;
+				}}
 			></video>
 		{:else}
 			<img

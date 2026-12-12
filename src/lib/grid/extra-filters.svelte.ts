@@ -6,6 +6,7 @@ import { receivedArchive } from "$lib/received/archive.svelte";
 import { replyStatus } from "./reply-status.svelte";
 
 export const EXTRA_FILTERS = [
+	"hideTalked",
 	"hideSenders",
 	"hideUnanswered",
 	"hideUnansweredAlbum",
@@ -34,6 +35,10 @@ export const EXTRA_FILTER_GROUPS: {
 		title: "Ocultar",
 		note: "Se pueden prender varios a la vez.",
 		options: [
+			{
+				name: "hideTalked",
+				label: "Ocultar a los que ya les hablé alguna vez",
+			},
 			{
 				name: "hideSenders",
 				label: "Ocultar a los que ya me mandaron fotos",
@@ -163,6 +168,7 @@ export class ExtraFiltersState {
 			live && live.lastFromUs !== null
 				? live.lastFromUs
 				: replyStatus.lastFromUs(profileId);
+		if (on.hideTalked && replyStatus.talkedTo(profileId)) return false;
 		if (
 			on.hideSenders &&
 			(receivedArchive.sentByProfile(profileId)?.count ?? 0) > 0

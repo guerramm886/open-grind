@@ -11,11 +11,11 @@
 
 import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 
-import type { ByteSource } from "$lib/backup/zip";
 import { isWebServer } from "$lib/platform/os";
 import { fromBase64, toBase64 } from "$lib/util/base64";
+import type { ByteSource } from "$lib/backup/zip";
 
-export const MANIFEST_KEY ="received-archive-manifest-v1";
+export const MANIFEST_KEY = "received-archive-manifest-v1";
 const AUTOSAVE_KEY = "received-autosave-v1";
 const PEOPLE_KEY = "received-people-v1";
 const ARCHIVE_DIR = "received-archive";
@@ -264,6 +264,8 @@ class ReceivedArchive {
 	readonly #native = typeof window !== "undefined" && isTauri();
 	/** Native store: file name -> size, for files known to be there. */
 	#stored = new Map<string, number>();
+	/** Whether `#stored` was filled from the store at least once. */
+	#storeListed = false;
 	/** Settles once saved files were checked (and moved off OPFS). */
 	readonly ready: Promise<void>;
 	/** Saved items whose file had disappeared, found at startup. */
@@ -276,7 +278,9 @@ class ReceivedArchive {
 	#galleryQueue: string[] = [];
 	#galleryQueued = new Set<string>();
 	#galleryRunning = false;
-	#entries = $state<Record<string, ArchivedEntry>>({});
+	// Raw: the list (thousands of entries) is always replaced whole, never
+	// changed in place, so it needs no deep tracking.
+	#entries = $state.raw<Record<string, ArchivedEntry>>({});
 	#autoSave = $state<Record<string, true>>({});
 	#saving = $state<Record<string, true>>({});
 
@@ -310,8 +314,9 @@ class ReceivedArchive {
 		this.#supported =
 			this.#native ||
 			(typeof navigator !== "undefined" &&
-				typeof (navigator.storage as { getDirectory?: unknown } | undefined)
-					?.getDirectory === "function");
+				typeof (
+					navigator.storage as { getDirectory?: unknown } | undefined
+				)?.getDirectory === "function");
 		void this.#requestPersistence();
 		this.ready =
 			typeof window === "undefined"
@@ -319,28 +324,37 @@ class ReceivedArchive {
 				: this.#applyGalleryVisibility()
 						.then(() => this.#reconcile())
 						.catch((error: unknown) => {
-							console.error("[received-archive] check failed", error);
+							console.error(
+								"[received-archive] check failed",
+								error,
+							);
 						})
 						.then(() => {
 							// Everything already saved also goes to the gallery.
 							try {
 								const raw: unknown = JSON.parse(
-									localStorage.getItem(GALLERY_DONE_KEY) ?? "[]",
+									localStorage.getItem(GALLERY_DONE_KEY) ??
+										"[]",
 								);
 								if (Array.isArray(raw))
 									for (const id of raw)
-										if (typeof id === "string") this.#galleryDone.add(id);
+										if (typeof id === "string")
+											this.#galleryDone.add(id);
 							} catch {
 								/* start over: worst case a few copies repeat */
 							}
 							for (const entry of Object.values(this.#entries))
-								if (!entry.inGallery) this.#queueGallery(entry.id);
+								if (!entry.inGallery)
+									this.#queueGallery(entry.id);
 						})
 						.then(() => {
 							// Web version: what the phone sends shows up here
 							// without reloading the page.
 							if (isWebServer())
-								setInterval(() => void this.#refreshFromStore(), 60_000);
+								setInterval(
+									() => void this.#refreshFromStore(),
+									60_000,
+								);
 						});
 		if (typeof window !== "undefined") {
 			window.addEventListener("pagehide", () => this.#flushAll());
@@ -404,9 +418,8 @@ class ReceivedArchive {
 	 * write to the index whatever it does not have yet.
 	 */
 	async #mergeIndex(): Promise<void> {
-		const index = await invoke<Record<string, ArchivedEntry>>(
-			"archive_index_read",
-		);
+		const index =
+			await invoke<Record<string, ArchivedEntry>>("archive_index_read");
 		const next = { ...this.#entries };
 		let added = 0;
 		for (const [id, entry] of Object.entries(index ?? {})) {
@@ -424,7 +437,9 @@ class ReceivedArchive {
 		if (added > 0) {
 			this.#entries = next;
 			this.#persistManifest();
-			console.info(`[received-archive] ${added} saved items put back from the index`);
+			console.info(
+				`[received-archive] ${added} saved items put back from the index`,
+			);
 		}
 		const unknown = Object.values(this.#entries).filter(
 			(entry) => !index?.[entry.id],
@@ -441,9 +456,10 @@ class ReceivedArchive {
 	 *  more) and show it. */
 	async #refreshFromStore(): Promise<void> {
 		try {
-			const files = await invoke<{ name: string; size: number }[]>(
-				"archive_store_list",
-			);
+			const files =
+				await invoke<{ name: string; size: number }[]>(
+					"archive_store_list",
+				);
 			for (const file of files) this.#stored.set(file.name, file.size);
 			await this.#mergeIndex();
 		} catch (error) {
@@ -578,7 +594,11 @@ class ReceivedArchive {
 			}
 		};
 		try {
-			for (let id = this.#galleryQueue.shift(); id; id = this.#galleryQueue.shift()) {
+			for (
+				let id = this.#galleryQueue.shift();
+				id;
+				id = this.#galleryQueue.shift()
+			) {
 				this.#galleryQueued.delete(id);
 				const entry = this.#entries[id];
 				if (
@@ -599,7 +619,10 @@ class ReceivedArchive {
 					this.#galleryDone.add(id);
 					if (++unsaved >= 100) persist();
 				} catch (error) {
-					console.error("[received-archive] gallery copy failed", error);
+					console.error(
+						"[received-archive] gallery copy failed",
+						error,
+					);
 				}
 				// Let the app breathe between files: copy only while the screen
 				// is idle, so scrolling and opening chats come first.
@@ -628,10 +651,12 @@ class ReceivedArchive {
 		const opfs = await archiveDir(false);
 		const missing: string[] = [];
 		if (this.#native) {
-			const files = await invoke<{ name: string; size: number }[]>(
-				"archive_store_list",
-			);
+			const files =
+				await invoke<{ name: string; size: number }[]>(
+					"archive_store_list",
+				);
 			this.#stored = new Map(files.map((file) => [file.name, file.size]));
+			this.#storeListed = true;
 			try {
 				await this.#mergeIndex();
 			} catch (error) {
@@ -643,12 +668,14 @@ class ReceivedArchive {
 				if (old && old.size > 0) {
 					try {
 						const id = await stageBytes(old);
-						const size = await invoke<number>("archive_store_staged", {
-							id,
-							fileName: entry.fileName,
-						});
+						const size = await invoke<number>(
+							"archive_store_staged",
+							{ id, fileName: entry.fileName },
+						);
 						this.#stored.set(entry.fileName, size);
-						await opfs?.removeEntry(entry.fileName).catch(() => undefined);
+						await opfs
+							?.removeEntry(entry.fileName)
+							.catch(() => undefined);
 						continue;
 					} catch (error) {
 						// Keep it listed: the OPFS copy is still there to retry.
@@ -699,7 +726,10 @@ class ReceivedArchive {
 		const folder =
 			galleryPart(person ?? "", "Sin_nombre") +
 			"_" +
-			galleryPart(String(entry.profileId ?? entry.conversationId), "chat");
+			galleryPart(
+				String(entry.profileId ?? entry.conversationId),
+				"chat",
+			);
 		return (
 			folder +
 			"/" +
@@ -820,7 +850,10 @@ class ReceivedArchive {
 		const entries = this.#entries;
 		if (this.#sentCache?.from === entries) return this.#sentCache;
 		const byConversation = new Map<string, number>();
-		const byProfile = new Map<number, { count: number; conversationId: string }>();
+		const byProfile = new Map<
+			number,
+			{ count: number; conversationId: string }
+		>();
 		for (const entry of Object.values(entries)) {
 			if (entry.id.startsWith("profile:")) continue;
 			byConversation.set(
@@ -831,7 +864,8 @@ class ReceivedArchive {
 				const known = byProfile.get(entry.profileId);
 				byProfile.set(entry.profileId, {
 					count: (known?.count ?? 0) + 1,
-					conversationId: known?.conversationId ?? entry.conversationId,
+					conversationId:
+						known?.conversationId ?? entry.conversationId,
 				});
 			}
 		}
@@ -857,13 +891,17 @@ class ReceivedArchive {
 		if (this.#allCache?.from !== entries)
 			this.#allCache = {
 				from: entries,
-				list: Object.values(entries).sort((a, b) => b.savedAt - a.savedAt),
+				list: Object.values(entries).sort(
+					(a, b) => b.savedAt - a.savedAt,
+				),
 			};
 		return this.#allCache.list.slice();
 	}
 
-	#allCache: { from: Record<string, ArchivedEntry>; list: ArchivedEntry[] } | null =
-		null;
+	#allCache: {
+		from: Record<string, ArchivedEntry>;
+		list: ArchivedEntry[];
+	} | null = null;
 
 	/** People who have archived media, newest-saved first, with their details. */
 	savedPeople(): (ArchivedPerson & {
@@ -922,10 +960,7 @@ class ReceivedArchive {
 		list: ReturnType<ReceivedArchive["savedPeople"]>;
 	} | null = null;
 
-	notePerson(
-		conversationId: string,
-		person: PersonRecord,
-	): void {
+	notePerson(conversationId: string, person: PersonRecord): void {
 		const prev = this.#people[conversationId];
 		const next: PersonRecord = {
 			...prev,
@@ -982,7 +1017,9 @@ class ReceivedArchive {
 					this.#supported = false;
 					return false;
 				}
-				const handle = await dir.getFileHandle(fileName, { create: true });
+				const handle = await dir.getFileHandle(fileName, {
+					create: true,
+				});
 				const writable = await handle.createWritable();
 				await writable.write(blob);
 				await writable.close();
@@ -994,7 +1031,8 @@ class ReceivedArchive {
 				profileId: item.profileId,
 				kind: item.kind,
 				contentType:
-					contentType || (item.kind === "video" ? "video/mp4" : "image/jpeg"),
+					contentType ||
+					(item.kind === "video" ? "video/mp4" : "image/jpeg"),
 				name: item.name,
 				albumId: item.albumId,
 				savedAt: Date.now(),
@@ -1032,7 +1070,9 @@ class ReceivedArchive {
 		if (!entry) return;
 		try {
 			if (this.#native) {
-				await invoke("archive_store_remove", { fileName: entry.fileName });
+				await invoke("archive_store_remove", {
+					fileName: entry.fileName,
+				});
 				this.#stored.delete(entry.fileName);
 			} else {
 				const dir = await archiveDir(false);
@@ -1064,7 +1104,10 @@ class ReceivedArchive {
 		if (deleted) this.#deletedHere.add(id);
 		else this.#deletedHere.delete(id);
 		try {
-			localStorage.setItem(DELETED_KEY, JSON.stringify([...this.#deletedHere]));
+			localStorage.setItem(
+				DELETED_KEY,
+				JSON.stringify([...this.#deletedHere]),
+			);
 		} catch {
 			/* storage unavailable */
 		}
@@ -1147,9 +1190,41 @@ class ReceivedArchive {
 	directUrl(id: string): string | null {
 		if (!this.#native || isWebServer()) return null;
 		const entry = this.entry(id);
-		if (!entry || entry.kind !== "image" || !this.#stored.has(entry.fileName))
+		if (
+			!entry ||
+			entry.kind !== "image" ||
+			!this.#stored.has(entry.fileName)
+		)
 			return null;
 		return convertFileSrc(`s${entry.fileName}`, "ogmedia");
+	}
+
+	/**
+	 * Like directUrl but for videos too, and ONLY for showing them (a tile's
+	 * first frame, the viewer's player): the app answers a big video in
+	 * pieces, so this address must never be used to copy the file. Saves a
+	 * whole-file copy through the bridge just to draw a thumbnail.
+	 */
+	displayUrl(id: string): string | null {
+		if (!this.#native) return null;
+		const entry = this.entry(id);
+		if (!entry || !this.#seemsStored(entry.fileName)) return null;
+		// Web version: the server hands the file over directly (cached by
+		// the browser, videos in pieces) instead of as base64 on every load.
+		if (isWebServer())
+			return `/api/sync/item/${encodeURIComponent(entry.fileName)}`;
+		return convertFileSrc(`s${entry.fileName}`, "ogmedia");
+	}
+
+	/**
+	 * Whether a listed file can be shown. Until the store has been listed
+	 * (a cold start with thousands of files) the list itself is trusted, so
+	 * thumbnails don't wait for that check; a file that turns out to be
+	 * missing just fails to load. Only for showing: never for deciding what
+	 * is saved.
+	 */
+	#seemsStored(fileName: string): boolean {
+		return this.#stored.has(fileName) || !this.#storeListed;
 	}
 
 	/** Object URL for the locally stored copy, or null if it cannot be read. */
@@ -1168,7 +1243,13 @@ class ReceivedArchive {
 				const size = this.#stored.get(entry.fileName);
 				blob = size
 					? new Blob(
-							[await new StoredSource(entry.fileName, 0, size).arrayBuffer()],
+							[
+								await new StoredSource(
+									entry.fileName,
+									0,
+									size,
+								).arrayBuffer(),
+							],
 							{ type: entry.contentType },
 						)
 					: null;

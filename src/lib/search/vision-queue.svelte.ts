@@ -16,7 +16,13 @@ const STORAGE = "vision-queue-v1";
 // Finished searches kept around so their results can be reopened.
 const KEEP_FINISHED = 8;
 
-export type VisionJobStatus = "queued" | "running" | "done" | "error";
+export type VisionJobStatus =
+	| "queued"
+	| "running"
+	| "done"
+	| "error"
+	// Gemini ran out of quota: what is left waits for "Seguir".
+	| "paused";
 
 export type VisionJob = {
 	id: string;
@@ -32,6 +38,8 @@ export type VisionJob = {
 	createdAt: number;
 	/** Overview search over the grid thumbnails (asked from the bubble). */
 	thumbs?: boolean;
+	/** Ids already put back in line once because nobody looked at them. */
+	retried?: number[];
 };
 
 function queryKey(query: string): string {
@@ -131,6 +139,14 @@ class VisionQueue {
 		return "added";
 	}
 
+	/** Carry on with a search that stopped for lack of quota. */
+	resume(id: string): void {
+		const job = this.#get(id);
+		if (!job || job.status !== "paused") return;
+		this.#patch(id, { status: "queued" });
+		void this.#pump();
+	}
+
 	/** Cancel a running/queued search, or drop a finished one. */
 	remove(id: string): void {
 		this.#set(this.jobs.filter((job) => job.id !== id));
@@ -142,7 +158,9 @@ class VisionQueue {
 
 	#patch(id: string, patch: Partial<VisionJob>): void {
 		this.#set(
-			this.jobs.map((job) => (job.id === id ? { ...job, ...patch } : job)),
+			this.jobs.map((job) =>
+				job.id === id ? { ...job, ...patch } : job,
+			),
 		);
 	}
 
@@ -181,7 +199,8 @@ class VisionQueue {
 				typeof document !== "undefined" &&
 				document.visibilityState === "hidden";
 			keepAlive("search_keepalive_release", {
-				doneText: away && finished.length > 0 ? finished.join("\n") : null,
+				doneText:
+					away && finished.length > 0 ? finished.join("\n") : null,
 			});
 		}
 	}
@@ -197,13 +216,19 @@ class VisionQueue {
 			const waiting = this.pendingCount - 1;
 			keepAlive("search_keepalive_hold", {
 				text:
-					`«${job.query}» · ${job.done}/${job.total}` +
+					`«${job.query}» · ${Math.min(job.done, job.total)}/${job.total}` +
 					(waiting > 0 ? ` · ${waiting} en cola` : ""),
 			});
-			const batch = job.candidates.slice(
-				job.done,
-				job.done + (job.thumbs ? GEMINI_THUMB_BATCH : GEMINI_BATCH),
-			);
+			// Second tries go one profile at a time: a single photo Gemini
+			// refuses must not take its neighbours down with it again.
+			const size =
+				job.done >= job.total
+					? 1
+					: Math.min(
+							job.thumbs ? GEMINI_THUMB_BATCH : GEMINI_BATCH,
+							job.total - job.done,
+						);
+			const batch = job.candidates.slice(job.done, job.done + size);
 			const result = await geminiMatchBatch({
 				query: job.query,
 				batch,
@@ -213,21 +238,52 @@ class VisionQueue {
 			const current = this.#get(id);
 			if (!current) return null;
 			if (result.fatal) {
-				this.#patch(id, { status: "error", failed: true, candidates: [] });
+				this.#patch(id, {
+					status: "error",
+					failed: true,
+					candidates: [],
+				});
 				toast.error(
 					`Gemini rechazó la búsqueda «${current.query}». Revisá la clave en Configuración.`,
 				);
 				return `«${current.query}»: Gemini rechazó la búsqueda`;
 			}
+			const matches = [
+				...new Set([...current.matches, ...result.matches]),
+			];
+			if (result.rateLimited) {
+				// Out of quota: keep what is left for later instead of
+				// counting these photos as looked at.
+				this.#patch(id, { status: "paused", matches });
+				toast.warning(
+					`Gemini se quedó sin cuota en «${current.query}». Quedó en pausa: tocá Seguir más tarde.`,
+				);
+				return `«${current.query}»: en pausa, Gemini sin cuota`;
+			}
+			// Whatever nobody looked at goes back in line once; only if it
+			// fails again does it count as not analysed.
+			const retried = new Set(current.retried ?? []);
+			const unanswered = new Set(result.unanswered);
+			const again = batch.filter(
+				(candidate) =>
+					unanswered.has(candidate.id) && !retried.has(candidate.id),
+			);
+			const lost = batch.some(
+				(candidate) =>
+					unanswered.has(candidate.id) && retried.has(candidate.id),
+			);
+			for (const candidate of again) retried.add(candidate.id);
 			this.#patch(id, {
 				done: current.done + batch.length,
-				matches: [...new Set([...current.matches, ...result.matches])],
-				failed: current.failed || result.failed,
+				candidates: [...current.candidates, ...again],
+				retried: [...retried],
+				matches,
+				failed: current.failed || lost,
 			});
 		}
 		const job = this.#get(id);
 		if (!job) return null;
-		this.#patch(id, { status: "done", candidates: [] });
+		this.#patch(id, { status: "done", candidates: [], retried: [] });
 		const count = job.matches.length;
 		const summary = `«${job.query}»: ${count} ${count === 1 ? "coincidencia" : "coincidencias"}`;
 		toast.success(`Búsqueda en fotos lista · ${summary}`);

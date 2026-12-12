@@ -287,6 +287,7 @@ describe("getGrid", () => {
 					seen: LAST_ONLINE,
 					isFavorite: true,
 					isVisiting: false,
+					isPopular: false,
 					hasChattedInLast24Hrs: true,
 				},
 			]);
@@ -513,6 +514,7 @@ describe("resolveLazyProfile", () => {
 			seen: LAST_ONLINE,
 			isFavorite: true,
 			isVisiting: true,
+			isPopular: null,
 			hasChattedInLast24Hrs: false,
 		});
 	});

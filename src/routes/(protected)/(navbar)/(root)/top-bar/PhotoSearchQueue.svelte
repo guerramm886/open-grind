@@ -3,17 +3,28 @@
 	import { toast } from "svelte-sonner";
 
 	import { gridState } from "$lib/grid/grid-state.svelte";
-	import { visionQueue, type VisionJob } from "$lib/search/vision-queue.svelte";
+	import {
+		type VisionJob,
+		visionQueue,
+	} from "$lib/search/vision-queue.svelte";
 
 	const query = $derived(gridState.searchText.trim());
 	const busy = $derived(visionQueue.pendingCount > 0);
 	// Newest first, so what was just added is right under the button.
 	const jobs = $derived([...visionQueue.jobs].reverse());
 
-	function add() {
-		const outcome = gridState.queuePhotoSearch();
-		if (outcome === "duplicate")
-			toast("Esa búsqueda ya está en la cola.");
+	let preparing = $state(false);
+
+	async function add() {
+		if (preparing) return;
+		preparing = true;
+		let outcome: "added" | "duplicate" | "nothing";
+		try {
+			outcome = await gridState.queuePhotoSearch();
+		} finally {
+			preparing = false;
+		}
+		if (outcome === "duplicate") toast("Esa búsqueda ya está en la cola.");
 		else if (outcome === "nothing")
 			toast("No hay perfiles cargados a menos de 20 km para revisar.");
 		else if (visionQueue.pendingCount > 1)
@@ -25,8 +36,10 @@
 		const found = `${count} ${count === 1 ? "coincidencia" : "coincidencias"}`;
 		if (job.status === "queued") return "En cola";
 		if (job.status === "running")
-			return `Mirando fotos ${job.done}/${job.total} · ${found}`;
+			return `Mirando fotos ${Math.min(job.done, job.total)}/${job.total} · ${found}`;
 		if (job.status === "error") return "Gemini la rechazó";
+		if (job.status === "paused")
+			return `En pausa (Gemini sin cuota) · ${Math.min(job.done, job.total)}/${job.total} · ${found}`;
 		return `Lista · ${found}`;
 	}
 
@@ -39,17 +52,22 @@
 
 <button
 	type="button"
-	disabled={query === "" || visionQueue.isPending(query)}
+	disabled={query === "" || preparing || visionQueue.isPending(query)}
 	class="self-start rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground disabled:opacity-50"
 	onclick={add}
 >
-	{busy ? "➕ Agregar a la cola (fotos, 20 km)" : "🔍 Buscar en fotos (20 km)"}
+	{preparing
+		? "Cargando perfiles…"
+		: busy
+			? "➕ Agregar a la cola (fotos, 20 km)"
+			: "🔍 Buscar en fotos (20 km)"}
 </button>
 
 {#if jobs.length > 0}
 	<ul class="flex flex-col gap-1">
 		{#each jobs as job (job.id)}
-			{@const pending = job.status === "queued" || job.status === "running"}
+			{@const pending =
+				job.status === "queued" || job.status === "running"}
 			<li class="flex items-center gap-2 rounded-xl bg-card px-3 py-1.5">
 				{#if job.status === "running"}
 					<span
@@ -61,7 +79,9 @@
 							? "⏳"
 							: job.status === "error"
 								? "⚠️"
-								: "✅"}
+								: job.status === "paused"
+									? "⏸️"
+									: "✅"}
 					</span>
 				{/if}
 				<button
@@ -79,6 +99,15 @@
 							: ""}
 					</span>
 				</button>
+				{#if job.status === "paused"}
+					<button
+						type="button"
+						class="shrink-0 rounded-full bg-primary px-2 py-1 text-2xs font-semibold text-primary-foreground"
+						onclick={() => visionQueue.resume(job.id)}
+					>
+						Seguir
+					</button>
+				{/if}
 				{#if query.toLocaleLowerCase() !== job.query.toLocaleLowerCase()}
 					<button
 						type="button"

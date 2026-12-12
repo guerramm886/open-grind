@@ -8,7 +8,11 @@ import {
 	refreshFeatureFlags,
 } from "$lib/api/feature-flags-state.svelte";
 import { onProfileViewabilityChange } from "$lib/api/users/profile-viewability";
-import { getProfile, onProfileEdit } from "$lib/api/users/profiles";
+import {
+	getProfile,
+	getProfiles,
+	onProfileEdit,
+} from "$lib/api/users/profiles";
 import {
 	preferencesSnapshot,
 	setPreferences,
@@ -19,18 +23,26 @@ import {
 	pushDeeplinkAhead,
 	untilPushDeeplinkOpened,
 } from "$lib/push/opening-deeplink";
-import type { VisionCandidate } from "$lib/search/gemini-search.svelte";
 import { visionQueue } from "$lib/search/vision-queue.svelte";
+import { now } from "$lib/util/clock";
 import { Generation } from "$lib/util/generation";
 import { reconciler } from "$lib/util/reconcile";
 import { SentinelPaging } from "$lib/util/sentinel-paging.svelte";
 import type { cascadeV4QuerySchema } from "$lib/model/browse/grid/cascade/query/v4";
+import type { VisionCandidate } from "$lib/search/gemini-search.svelte";
+import {
+	detailNeeds,
+	passesDetails,
+	passesTile,
+	type ProfileDetails,
+} from "./client-filters";
+import { type ExtraFilter, ExtraFiltersState } from "./extra-filters.svelte";
 import {
 	getCachedProfile,
 	getGrid,
 	type GridProfile,
-	patchCachedProfile,
 	type LazyGridProfile,
+	patchCachedProfile,
 	type RenderedGridProfile,
 	resolveLazyProfile,
 	resolveLazyProfiles,
@@ -45,7 +57,6 @@ import {
 import { buildCascadeQuery } from "./grid-query";
 import { GridSearchFiltersState } from "./grid-search-filters-state.svelte";
 import { swipeDecisions } from "./swipe-decisions.svelte";
-import { type ExtraFilter, ExtraFiltersState } from "./extra-filters.svelte";
 
 const PUSH_DEEPLINK_WAIT_MS = 5000;
 
@@ -56,12 +67,28 @@ function searchKey(value: string): string {
 		.toLocaleLowerCase();
 }
 
+/** "Populares", "sin distancia" and "cruzados": kept across restarts. */
+const VIEW_FILTERS_KEY = "grid-view-filters-v1";
+
+function savedViewFilters(): Record<string, unknown> {
+	try {
+		const parsed: unknown = JSON.parse(
+			localStorage.getItem(VIEW_FILTERS_KEY) ?? "{}",
+		);
+		return typeof parsed === "object" && parsed !== null
+			? (parsed as Record<string, unknown>)
+			: {};
+	} catch {
+		return {};
+	}
+}
+
 class GridState {
 	filters = new GridSearchFiltersState({ onQueryChange: () => this.retry() });
 	items: GridProfile[] = $state.raw([]);
-	hiddenDistanceOnly = $state(false);
-	popularOnly = $state(false);
-	crossedOnly = $state(false);
+	hiddenDistanceOnly = $state(savedViewFilters().hiddenDistanceOnly === true);
+	popularOnly = $state(savedViewFilters().popularOnly === true);
+	crossedOnly = $state(savedViewFilters().crossedOnly === true);
 	/** "Más filtros" (each device keeps its own choice). */
 	readonly extra = new ExtraFiltersState("grid-extra-filters-v1");
 	searchText = $state("");
@@ -92,11 +119,15 @@ class GridState {
 				(profile) =>
 					!swipeDecisions.isNope(profile.id) &&
 					this.extra.passes(profile.id) &&
-					// Lazy items stay until they resolve; popularity is unknown
-					// until then.
+					// The server skips some search filters (and people brought
+					// in from afar never went through them): checked here too.
+					this.#passesSearchFilters(profile) &&
+					// Only hidden when known not to be popular: lazy items stay
+					// until they resolve, and a tile loaded without the cascade
+					// (which is what tells) stays too.
 					(!this.popularOnly ||
 						profile.type !== "rendered" ||
-						profile.isPopular),
+						profile.isPopular !== false),
 			),
 			hiddenDistanceOnly: this.hiddenDistanceOnly,
 		});
@@ -164,17 +195,143 @@ class GridState {
 
 	toggleHiddenDistanceOnly(): void {
 		this.hiddenDistanceOnly = !this.hiddenDistanceOnly;
+		this.#saveViewFilters();
 		this.#resetScrollToTop();
 	}
 
 	togglePopularOnly(): void {
 		this.popularOnly = !this.popularOnly;
+		this.#saveViewFilters();
 		this.#resetScrollToTop();
 	}
 
 	toggleCrossedOnly(): void {
 		this.crossedOnly = !this.crossedOnly;
+		this.#saveViewFilters();
 		this.#resetScrollToTop();
+	}
+
+	#saveViewFilters(): void {
+		try {
+			localStorage.setItem(
+				VIEW_FILTERS_KEY,
+				JSON.stringify({
+					hiddenDistanceOnly: this.hiddenDistanceOnly,
+					popularOnly: this.popularOnly,
+					crossedOnly: this.crossedOnly,
+				}),
+			);
+		} catch {
+			/* kept for this session */
+		}
+	}
+
+	/**
+	 * The search filters that can be checked here: on the tile, and on the
+	 * profile data read for the filters that need it. A tile not loaded yet,
+	 * or whose data isn't read yet, passes until it is.
+	 */
+	#passesSearchFilters(profile: GridProfile): boolean {
+		const filters = this.filters.value;
+		if (filters === null || profile.type !== "rendered") return true;
+		if (!passesTile(filters, profile, now())) return false;
+		const details = this.#details.get(profile.id);
+		return details === undefined || passesDetails(filters, details);
+	}
+
+	/** Profile data the filters need, by profile (kept while the app runs). */
+	#details = $state.raw(new Map<number, ProfileDetails>());
+	#detailsLoading = new Set<number>();
+
+	#addDetails(entries: [number, ProfileDetails][]): void {
+		if (entries.length === 0) return;
+		const next = new Map(this.#details);
+		for (const [id, details] of entries) next.set(id, details);
+		this.#details = next;
+	}
+
+	/**
+	 * Read what the filters that are on need (position, body, height…) for
+	 * every loaded tile that doesn't have it yet. Called whenever the filters
+	 * or the tiles change; does nothing when there is nothing to read.
+	 */
+	async loadFilterDetails(): Promise<void> {
+		const filters = this.filters.value;
+		if (filters === null) return;
+		const need = detailNeeds(filters);
+		if (!need.short && !need.full) return;
+		const ids = dedupeGridProfiles(this.items)
+			.filter((item) => item.type === "rendered")
+			.map((item) => item.id)
+			.filter((id) => {
+				if (this.#detailsLoading.has(id)) return false;
+				const known = this.#details.get(id);
+				return known === undefined || (need.full && !known.full);
+			});
+		if (ids.length === 0) return;
+		for (const id of ids) this.#detailsLoading.add(id);
+		try {
+			if (!need.full) {
+				// Position comes with the short profile: 30 per request.
+				for (let start = 0; start < ids.length; start += 90) {
+					const chunk = ids.slice(start, start + 90);
+					try {
+						const found = await getProfiles(chunk);
+						this.#addDetails(
+							found.map((profile): [number, ProfileDetails] => [
+								profile.profileId,
+								{
+									age: profile.age,
+									sexualPosition: profile.sexualPosition ?? null,
+									full: false,
+								},
+							]),
+						);
+					} catch (error) {
+						console.error("[grid] filter data failed", error);
+					}
+				}
+				return;
+			}
+			// The rest only comes with the whole profile: one each, a few at
+			// a time, saved in groups so the grid doesn't redraw every time.
+			const queue = [...ids];
+			let pending: [number, ProfileDetails][] = [];
+			await Promise.all(
+				Array.from({ length: 4 }, async () => {
+					for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
+						try {
+							const profile = await getProfile(id);
+							pending.push([
+								id,
+								{
+									age: profile.age,
+									sexualPosition: profile.sexualPosition ?? null,
+									bodyType: profile.bodyType,
+									grindrTribes: profile.grindrTribes,
+									height: profile.height,
+									weight: profile.weight,
+									relationshipStatus: profile.relationshipStatus,
+									lookingFor: profile.lookingFor,
+									meetAt: profile.meetAt ?? [],
+									nsfw: profile.nsfw,
+									full: true,
+								},
+							]);
+							if (pending.length >= 8) {
+								this.#addDetails(pending);
+								pending = [];
+							}
+						} catch (error) {
+							console.error("[grid] filter data failed", id, error);
+						}
+					}
+				}),
+			);
+			this.#addDetails(pending);
+		} finally {
+			for (const id of ids) this.#detailsLoading.delete(id);
+		}
 	}
 
 	toggleExtraFilter(name: ExtraFilter): void {
@@ -287,6 +444,10 @@ class GridState {
 		this.revealProfileId = null;
 		this.#resolvingIds.clear();
 		this.#firstPageIds.clear();
+		// Their tiles went with the rest; whoever asked for them asks again
+		// once the grid is loaded. (Written without reading it first: this
+		// runs inside the effect that loads the grid.)
+		this.#included = new Set();
 	}
 
 	reset(): void {
@@ -299,6 +460,7 @@ class GridState {
 		this.hiddenDistanceOnly = false;
 		this.popularOnly = false;
 		this.crossedOnly = false;
+		this.#saveViewFilters();
 		this.#stale = false;
 		this.loading = false;
 		this.refreshing = false;
@@ -347,7 +509,7 @@ class GridState {
 	// Queue a search by what's in the profile photos, limited to a radius
 	// (metres), using the user's Gemini key. It runs in the background; its
 	// matches show up in the grid whenever the search text equals its query.
-	queuePhotoSearch({
+	async queuePhotoSearch({
 		query = this.searchText,
 		radiusMetres = 20000,
 		thumbs = false,
@@ -356,9 +518,14 @@ class GridState {
 		/** null = every loaded profile, whatever the distance. */
 		radiusMetres?: number | null;
 		thumbs?: boolean;
-	} = {}): "added" | "duplicate" | "nothing" {
+	} = {}): Promise<"added" | "duplicate" | "nothing"> {
+		if (query.trim() !== "" && visionQueue.isPending(query))
+			return "duplicate";
+		// Tiles not scrolled into view yet have no photo to look at: load
+		// them first, so the search covers everyone in the grid.
+		await this.resolveAllLazy();
 		const candidates: VisionCandidate[] = dedupeGridProfiles(this.items)
-			.map((profile) =>
+			.map((profile): VisionCandidate | null =>
 				profile.type === "rendered" &&
 				(radiusMetres === null ||
 					(profile.distance !== null &&
@@ -367,6 +534,7 @@ class GridState {
 					? {
 							id: profile.id,
 							mediaHash: profile.profilePhotosHashes[0],
+							more: profile.profilePhotosHashes.slice(1, 3),
 						}
 					: null,
 			)
@@ -390,9 +558,10 @@ class GridState {
 			},
 		);
 		if (result === null || !isCurrent()) return;
+		const mine = this.#claimIncluded(result.items);
 		const loadedIds = new Set(this.items.map((item) => item.id));
 		this.items = [
-			...this.items,
+			...this.items.map((item) => mine.get(item.id) ?? item),
 			...result.items.filter((item) => !loadedIds.has(item.id)),
 		];
 		this.nextPage = result.nextPage;
@@ -402,7 +571,7 @@ class GridState {
 	 * Put these people in the grid even if they aren't nearby (for "mostrar
 	 * solo a los que les hablé…"); they load like any other tile.
 	 */
-	#included = new Set<number>();
+	#included = $state.raw(new Set<number>());
 
 	/** Take back out the people `includeProfiles` added from afar. */
 	dropIncluded(): void {
@@ -410,6 +579,39 @@ class GridState {
 		const added = this.#included;
 		this.#included = new Set();
 		this.items = this.items.filter((item) => !added.has(item.id));
+	}
+
+	/**
+	 * A page of the nearby list brought someone who was here "from afar": they
+	 * are nearby after all, so they stop counting as brought in (or turning
+	 * "Mostrar solo…" off would take them out of the normal grid). Returns the
+	 * tile to show for each: the one already loaded, with what only the nearby
+	 * list tells; else the nearby list's own.
+	 */
+	#claimIncluded(page: readonly GridProfile[]): Map<number, GridProfile> {
+		const claimed = new Map<number, GridProfile>();
+		if (this.#included.size === 0) return claimed;
+		const current = new Map(this.items.map((item) => [item.id, item]));
+		for (const item of page) {
+			if (!this.#included.has(item.id)) continue;
+			const had = current.get(item.id);
+			claimed.set(
+				item.id,
+				item.type === "lazy" && had?.type === "rendered"
+					? {
+							...had,
+							unread: item.unread,
+							isVisiting: item.isVisiting,
+							isPopular: item.isPopular ?? had.isPopular,
+						}
+					: item,
+			);
+		}
+		if (claimed.size > 0)
+			this.#included = new Set(
+				[...this.#included].filter((id) => !claimed.has(id)),
+			);
+		return claimed;
 	}
 
 	/**
@@ -424,7 +626,7 @@ class GridState {
 			(id) => !have.has(id) && !swipeDecisions.isNope(id),
 		);
 		if (missing.length === 0) return;
-		for (const id of missing) this.#included.add(id);
+		this.#included = new Set([...this.#included, ...missing]);
 		const toLoad: LazyGridProfile[] = [];
 		const added = missing.map((id): GridProfile => {
 			const lazy: LazyGridProfile = {
@@ -477,6 +679,29 @@ class GridState {
 					await loadChunk(chunk);
 			}),
 		);
+	}
+
+	#resolvingAll: Promise<void> | null = null;
+
+	/**
+	 * Load every tile that is still a placeholder (in batches), instead of
+	 * waiting for each to scroll into view. Searches need it: a placeholder
+	 * has no name or photo to match.
+	 */
+	resolveAllLazy(): Promise<void> {
+		this.#resolvingAll ??= (async () => {
+			try {
+				const lazy = this.items.filter(
+					(item): item is LazyGridProfile =>
+						item.type === "lazy" &&
+						!this.#resolvingIds.has(item.id),
+				);
+				if (lazy.length > 0) await this.#fillIncluded(lazy);
+			} finally {
+				this.#resolvingAll = null;
+			}
+		})();
+		return this.#resolvingAll;
 	}
 
 	async resolveProfile(id: number): Promise<void> {
@@ -567,16 +792,29 @@ class GridState {
 			this.currentQuery = query;
 			this.#resolvingIds.clear();
 			const firstPageIds = new Set(result.items.map((item) => item.id));
+			// Someone brought in from afar who is on this page is nearby
+			// after all (see #claimIncluded).
+			const mine = this.#claimIncluded(result.items);
+			const firstPage = result.items.map(
+				(item) => mine.get(item.id) ?? item,
+			);
+			// The people brought in for "Mostrar solo…" stay whatever the
+			// refresh does with the pages: nothing brings them back otherwise.
+			const included = this.items.filter(
+				(item) =>
+					this.#included.has(item.id) && !firstPageIds.has(item.id),
+			);
 			const laterPages =
 				opts?.keepLoadedPages && geohash === requestedGeohash
 					? this.items.filter(
 							(item) =>
 								!this.#firstPageIds.has(item.id) &&
-								!firstPageIds.has(item.id),
+								!firstPageIds.has(item.id) &&
+								!this.#included.has(item.id),
 						)
 					: [];
 			this.#firstPageIds = firstPageIds;
-			this.items = [...result.items, ...laterPages];
+			this.items = [...firstPage, ...laterPages, ...included];
 			if (laterPages.length === 0) this.nextPage = result.nextPage;
 			this.paging.rearm();
 			this.error = null;
@@ -585,8 +823,11 @@ class GridState {
 			if (this.#generation.isStale(generation)) return;
 			console.error(err);
 			this.loading = false;
-			if (opts?.background) return;
-			if (opts?.silent) {
+			// A quiet failure is fine while there is something to show. With
+			// nothing (this refresh took over from a load that had emptied
+			// the grid), staying quiet would read as "nobody around".
+			if (opts?.background && this.items.length > 0) return;
+			if (opts?.silent && !opts.background) {
 				showErrorToast({
 					label: "Failed to refresh profiles",
 					error: err,

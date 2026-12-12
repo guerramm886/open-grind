@@ -9,8 +9,9 @@
 	import { renderSVG } from "uqr";
 
 	import { isWebServer } from "$lib/platform/os";
+	import { observeIntersection } from "$lib/util/observe-intersection";
 	import { uniqueBy } from "$lib/util/unique-by";
-	import { type BaulPerson, groupByPerson, type BaulEntry } from "./baul";
+	import { type BaulEntry, type BaulPerson, groupByPerson } from "./baul";
 
 	let entries = $state<BaulEntry[]>([]);
 	let loading = $state(true);
@@ -20,6 +21,8 @@
 	let viewing = $state<number | null>(null);
 	let qr = $state<string | null>(null);
 	let qrProblem = $state<string | null>(null);
+	/** Videos whose tile came near the screen (they load only then). */
+	let nearVideos = $state<Record<string, true>>({});
 	const web = isWebServer();
 
 	const people = $derived(groupByPerson(entries));
@@ -51,7 +54,8 @@
 			const response = await fetch("/api/sync/manifest", {
 				cache: "no-store",
 			});
-			if (!response.ok) throw new Error(`el servidor respondió ${response.status}`);
+			if (!response.ok)
+				throw new Error(`el servidor respondió ${response.status}`);
 			const body = (await response.json()) as { entries?: unknown };
 			entries = Array.isArray(body.entries)
 				? (body.entries as BaulEntry[]).filter(
@@ -68,10 +72,14 @@
 	async function showQr() {
 		qrProblem = null;
 		try {
-			const response = await fetch("/api/vault/key", { cache: "no-store" });
-			if (!response.ok) throw new Error(`el servidor respondió ${response.status}`);
+			const response = await fetch("/api/vault/key", {
+				cache: "no-store",
+			});
+			if (!response.ok)
+				throw new Error(`el servidor respondió ${response.status}`);
 			const { key } = (await response.json()) as { key?: unknown };
-			if (typeof key !== "string") throw new Error("el servidor no dio la llave");
+			if (typeof key !== "string")
+				throw new Error("el servidor no dio la llave");
 			qr = renderSVG(
 				JSON.stringify({ og: "baul", u: location.origin, k: key }),
 				{ border: 2, whiteColor: "#ffffff", blackColor: "#000000" },
@@ -102,7 +110,9 @@
 </svelte:head>
 <svelte:window onkeydown={onKey} />
 
-<main class="mx-auto flex min-h-dvh max-w-5xl flex-col gap-4 p-4 text-foreground">
+<main
+	class="mx-auto flex min-h-dvh max-w-5xl flex-col gap-4 p-4 text-foreground"
+>
 	<header class="flex flex-wrap items-center gap-3">
 		{#if person}
 			<button
@@ -130,7 +140,9 @@
 						onclick={showQr}>Conectar un celular</button
 					>
 				{/if}
-				<a href="/" class="rounded-full bg-secondary px-3 py-1.5 text-sm"
+				<a
+					href="/"
+					class="rounded-full bg-secondary px-3 py-1.5 text-sm"
 					>Ir a la app</a
 				>
 			</div>
@@ -155,12 +167,29 @@
 					onclick={() => (viewing = index)}
 				>
 					{#if entry.kind === "video"}
-						<video
-							src={fileUrl(entry)}
-							preload="metadata"
-							muted
-							class="size-full object-cover"
-						></video>
+						<!-- Only near the screen: every video loading at once
+							left the photos waiting behind them. -->
+						<span
+							class="absolute inset-0"
+							use:observeIntersection={{
+								handle: () =>
+									(nearVideos = {
+										...nearVideos,
+										[entry.id]: true,
+									}),
+								rootMargin: "600px",
+								once: true,
+							}}
+						></span>
+						{#if nearVideos[entry.id]}
+							<video
+								src={`${fileUrl(entry)}#t=0.001`}
+								preload="metadata"
+								muted
+								playsinline
+								class="size-full object-cover"
+							></video>
+						{/if}
 						<span
 							class="absolute right-1 bottom-1 rounded bg-black/60 px-1 text-xs text-white"
 							>▶</span
@@ -207,7 +236,9 @@
 						{/if}
 					</div>
 					<div class="flex flex-col p-2">
-						<span class="truncate text-sm font-medium">{p.name}</span>
+						<span class="truncate text-sm font-medium"
+							>{p.name}</span
+						>
 						<span class="text-xs text-muted-foreground"
 							>{p.items.length} · {day(p.latest)}</span
 						>
@@ -236,7 +267,11 @@
 					class="max-h-full max-w-full"
 				></video>
 			{:else}
-				<img src={fileUrl(entry)} alt="" class="max-h-full max-w-full object-contain" />
+				<img
+					src={fileUrl(entry)}
+					alt=""
+					class="max-h-full max-w-full object-contain"
+				/>
 			{/if}
 		{/key}
 		<button
@@ -275,18 +310,22 @@
 		aria-modal="true"
 		aria-label="Conectar un celular"
 	>
-		<div class="flex max-w-sm flex-col items-center gap-3 rounded-xl bg-popover p-5 text-center">
+		<div
+			class="flex max-w-sm flex-col items-center gap-3 rounded-xl bg-popover p-5 text-center"
+		>
 			<h2 class="text-lg font-semibold">Conectar un celular</h2>
 			{#if qr}
 				<div class="w-64 rounded bg-white p-2">{@html qr}</div>
 				<p class="text-sm text-muted-foreground">
-					En la app del otro celular, conectado a este mismo wifi, tocá
-					"Escanear QR del Baúl". Va a poder bajar y subir fotos y videos,
-					tenga la cuenta de Grindr que tenga. No ve tus chats, ni tus
-					cruzados, ni tu sesión.
+					En la app del otro celular, conectado a este mismo wifi,
+					tocá "Escanear QR del Baúl". Va a poder bajar y subir fotos
+					y videos, tenga la cuenta de Grindr que tenga. No ve tus
+					chats, ni tus cruzados, ni tu sesión.
 				</p>
 			{:else}
-				<p class="text-destructive">No se pudo armar el QR: {qrProblem}</p>
+				<p class="text-destructive">
+					No se pudo armar el QR: {qrProblem}
+				</p>
 			{/if}
 			<button
 				type="button"

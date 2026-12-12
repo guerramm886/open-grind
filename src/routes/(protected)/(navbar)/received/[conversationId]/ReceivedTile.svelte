@@ -22,8 +22,13 @@
 
 	// Prefer the locally saved copy so the tile keeps working even if the
 	// sender later deleted the original. Saved photos load straight from the
-	// app's store; videos still go through a copy, so only when near.
-	const direct = $derived(archived ? receivedArchive.directUrl(item.id) : null);
+	// app's store, and so do saved videos (the app serves them in pieces);
+	// only where that isn't possible does a copy get made, and only when near.
+	// If the player can't use that address, go back to the copy.
+	let directFailed = $state(false);
+	const direct = $derived(
+		archived && !directFailed ? receivedArchive.displayUrl(item.id) : null,
+	);
 	let localSrc = $state<string | null>(null);
 	$effect(() => {
 		if (!archived || direct || !near) {
@@ -75,6 +80,9 @@
 				muted
 				playsinline
 				preload="metadata"
+				onerror={() => {
+					if (direct) directFailed = true;
+				}}
 			></video>
 			<PlayCircleIcon
 				weight="fill"
@@ -87,6 +95,9 @@
 				class="size-full object-cover"
 				loading="lazy"
 				decoding="async"
+				onerror={() => {
+					if (direct) directFailed = true;
+				}}
 			/>
 		{/if}
 	</button>

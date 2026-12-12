@@ -55,9 +55,20 @@
 		<div class="flex flex-col gap-2 px-4 pb-2">
 			<input
 				type="search"
-				aria-label="Buscar por nombre o descripción"
-				placeholder="Buscar por nombre o descripción"
+				aria-label="Buscar por nombre, descripción o fotos"
+				placeholder={gemini.configured
+					? "Buscar por nombre, descripción o fotos"
+					: "Buscar por nombre o descripción"}
+				enterkeyhint="search"
 				bind:value={gridState.searchText}
+				onkeydown={(event) => {
+					// The keyboard's search key also looks at the photos: typing
+					// alone only matches names and descriptions.
+					if (event.key !== "Enter") return;
+					event.currentTarget.blur();
+					if (gemini.configured && gridState.searchText.trim() !== "")
+						void gridState.queuePhotoSearch();
+				}}
 				class="w-full rounded-xl bg-card px-4 py-3 text-foreground"
 			/>
 			{#if gemini.configured}
@@ -72,7 +83,9 @@
 					? "Revisando descripciones…"
 					: gridState.descriptionSearchErrors
 						? "No se pudieron revisar todas las descripciones."
-						: "Busca entre los perfiles cargados; revisa hasta 200 descripciones."}
+						: gemini.configured
+							? "Al escribir busca en nombres y descripciones (hasta 200). Para buscar por cómo se ven en las fotos, tocá la lupa del teclado o el botón verde."
+							: "Busca entre los perfiles cargados; revisa hasta 200 descripciones."}
 			</p>
 		</div>
 	{/if}

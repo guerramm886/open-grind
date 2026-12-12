@@ -21,6 +21,15 @@ const ALBUM_TYPES = new Set([
 ]);
 const MAX_PAGES = 40;
 const EVERY_MS = 30 * 60 * 1000;
+/** A scan asked for by the grid is skipped when the last one is this fresh. */
+const FRESH_MS = 2 * 60 * 1000;
+/**
+ * Set once a scan got to the end of what it had to read. Only then does a page
+ * of the inbox with nothing new mean the older pages are known too.
+ */
+const FULL_PASS_KEY = "reply-status-full-pass-v1";
+/** Passes in a row that may stay open because some chat could not be read. */
+const MAX_FAILED_PASSES = 3;
 const PAUSE_MS = 200;
 /** Chats read at the same time. */
 const CONCURRENCY = 4;
@@ -83,17 +92,59 @@ class ReplyStatus {
 	scanning = $state(false);
 	#ourProfileId: number | null = null;
 	#started = false;
+	#lastScanAt = 0;
+	#failedPasses = 0;
+	/** The running scan's own copy: what is noted meanwhile goes there too. */
+	#working: Record<number, Status> | null = null;
+
+	#fullPassDone(): boolean {
+		try {
+			return localStorage.getItem(FULL_PASS_KEY) === "1";
+		} catch {
+			return false;
+		}
+	}
+
+	#setFullPassDone(done: boolean): void {
+		try {
+			if (done) localStorage.setItem(FULL_PASS_KEY, "1");
+			else localStorage.removeItem(FULL_PASS_KEY);
+		} catch {
+			/* the next scan reads everything again */
+		}
+	}
+
+	#set(profileId: number, status: Status): void {
+		this.#byProfile = { ...this.#byProfile, [profileId]: status };
+		if (this.#working) this.#working[profileId] = status;
+		this.#persist();
+	}
 
 	/** Wrote to them, they never answered (no message, no tap). */
-	unanswered(profileId: number, { albumOnly }: { albumOnly: boolean }): boolean {
+	unanswered(
+		profileId: number,
+		{ albumOnly }: { albumOnly: boolean },
+	): boolean {
 		const status = this.#byProfile[profileId];
 		// Sharing an album counts as writing to them.
-		const wrote = status?.wrote === true || this.#albumSharedWith.has(profileId);
+		const wrote =
+			status?.wrote === true || this.#albumSharedWith.has(profileId);
 		if (!status || !wrote || status.replied) return false;
 		// Only once the chat was read (not just seen in the inbox).
 		if (status.first === undefined) return false;
 		if (this.#tappedMe.has(profileId)) return false;
 		return !albumOnly || this.#hasAlbum(profileId);
+	}
+
+	/**
+	 * We wrote to them at some point (a message, photo, album…), whether or not
+	 * they answered. A chat whose last message is theirs counts once it was read.
+	 */
+	talkedTo(profileId: number): boolean {
+		return (
+			this.#byProfile[profileId]?.wrote === true ||
+			this.#albumSharedWith.has(profileId)
+		);
 	}
 
 	/** Shared one of our albums with them (live list, or seen in the chat). */
@@ -209,18 +260,36 @@ class ReplyStatus {
 	/** An album was just shared from here: they move to the album filter. */
 	markSharedAlbum(profileId: number): void {
 		const status = this.#byProfile[profileId];
-		this.#byProfile = {
-			...this.#byProfile,
-			[profileId]: {
-				...status,
-				at: status?.at ?? 0,
-				wrote: true,
-				replied: status?.replied ?? false,
-				sharedAlbum: true,
-			},
-		};
-		this.#persist();
+		this.#set(profileId, {
+			...status,
+			at: status?.at ?? 0,
+			wrote: true,
+			replied: status?.replied ?? false,
+			sharedAlbum: true,
+		});
 		this.#addAlbumShares([profileId]);
+	}
+
+	/**
+	 * A message was just sent to them from here: the last word is ours, without
+	 * waiting for the next scan (which still reads the chat: `at` is left as is).
+	 */
+	markSent(profileId: number): void {
+		const status = this.#byProfile[profileId];
+		this.#set(profileId, {
+			...status,
+			at: status?.at ?? 0,
+			wrote: true,
+			replied: status?.replied ?? false,
+			sharedAlbum: status?.sharedAlbum ?? false,
+			lastFromUs: true,
+		});
+	}
+
+	/** Scan now unless one is running or the last one is recent enough. */
+	scanIfStale(maxAgeMs = FRESH_MS): void {
+		if (this.scanning || Date.now() - this.#lastScanAt < maxAgeMs) return;
+		void this.scan();
 	}
 
 	/** Start keeping this up to date (once a filter that needs it is on). */
@@ -244,6 +313,7 @@ class ReplyStatus {
 		const us = this.#ourProfileId;
 		if (us === null || this.scanning) return;
 		this.scanning = true;
+		this.#lastScanAt = Date.now();
 		try {
 			try {
 				const taps = await getReceivedTaps();
@@ -255,7 +325,13 @@ class ReplyStatus {
 			}
 			await this.#loadAlbumShares();
 			const next = { ...this.#byProfile };
+			this.#working = next;
 			let changed = false;
+			// Stopping at the first page with nothing new is only right when
+			// an earlier scan got to the end; else older chats are unread yet.
+			const mayStopEarly = this.#fullPassDone();
+			let failed = false;
+			let finished = false;
 			for (let page = 1; page <= MAX_PAGES; page += 1) {
 				const inbox = await getConversations({ page });
 				let anyNew = false;
@@ -268,7 +344,10 @@ class ReplyStatus {
 					if (!other || typeof sender !== "number") continue;
 					const fromUs = sender === us;
 					const known = next[other.profileId];
-					if (known?.lastFromUs === fromUs && (fromUs || known.replied))
+					if (
+						known?.lastFromUs === fromUs &&
+						(fromUs || known.replied)
+					)
 						continue;
 					next[other.profileId] = {
 						at: known?.at ?? 0,
@@ -311,7 +390,8 @@ class ReplyStatus {
 					try {
 						// Once they answered, that never changes; unread
 						// messages are theirs, so they answered.
-						let replied = known?.replied === true || data.unreadCount > 0;
+						let replied =
+							known?.replied === true || data.unreadCount > 0;
 						let wrote = known?.wrote ?? false;
 						let sharedAlbum = known?.sharedAlbum ?? false;
 						let complete = false;
@@ -335,7 +415,8 @@ class ReplyStatus {
 								oldestSender = message.senderId;
 								if (message.senderId === us) {
 									wrote = true;
-									if (ALBUM_TYPES.has(message.type)) sharedAlbum = true;
+									if (ALBUM_TYPES.has(message.type))
+										sharedAlbum = true;
 								} else if (!message.unsent) {
 									replied = true;
 								}
@@ -346,11 +427,14 @@ class ReplyStatus {
 								break;
 							}
 							pageKey = last;
-							await new Promise((resolve) => setTimeout(resolve, PAUSE_MS));
+							await new Promise((resolve) =>
+								setTimeout(resolve, PAUSE_MS),
+							);
 						}
 						let first = known?.first;
 						if (needFirst) {
-							if (!complete || oldestSender === undefined) first = null;
+							if (!complete || oldestSender === undefined)
+								first = null;
 							else first = oldestSender === us ? "us" : "them";
 						}
 						next[other.profileId] = {
@@ -372,23 +456,55 @@ class ReplyStatus {
 						if (++unsaved >= 5) flush();
 					} catch {
 						/* try again next round */
+						failed = true;
 					}
-					await new Promise((resolve) => setTimeout(resolve, PAUSE_MS));
+					await new Promise((resolve) =>
+						setTimeout(resolve, PAUSE_MS),
+					);
 				};
 				await Promise.all(
 					Array.from({ length: CONCURRENCY }, async () => {
-						for (let entry = queue.shift(); entry; entry = queue.shift())
+						for (
+							let entry = queue.shift();
+							entry;
+							entry = queue.shift()
+						)
 							await readOne(entry);
 					}),
 				);
 				if (changed) flush();
-				// Newest first: a page with nothing new means the rest is known.
-				if (inbox.nextPage === null || (!anyNew && Object.keys(next).length > 0))
+				// Newest first: a page with nothing new means the rest is known
+				// (once everything was read at least one time).
+				if (
+					inbox.nextPage === null ||
+					page === MAX_PAGES ||
+					(!anyNew && mayStopEarly)
+				) {
+					finished = true;
 					break;
+				}
+				// Going deeper: if the app closes now, the older pages may hold
+				// chats nobody read, so the next scan must not stop early.
+				if (anyNew) this.#setFullPassDone(false);
+				else
+					await new Promise((resolve) =>
+						setTimeout(resolve, PAUSE_MS),
+					);
+			}
+			if (finished) {
+				// A chat that could not be read leaves the pass open, so the
+				// next scan reads to the end again (a few times at most: one
+				// that always fails must not cost a whole pass every round).
+				if (failed) this.#failedPasses += 1;
+				else this.#failedPasses = 0;
+				this.#setFullPassDone(
+					!failed || this.#failedPasses >= MAX_FAILED_PASSES,
+				);
 			}
 		} catch (error) {
 			console.error("[reply-status] scan failed", error);
 		} finally {
+			this.#working = null;
 			this.scanning = false;
 		}
 	}
