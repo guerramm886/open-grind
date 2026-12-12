@@ -55,6 +55,9 @@ export type VisionJob = {
 	thumbs?: boolean;
 	/** Ids already put back in line once because nobody looked at them. */
 	retried?: number[];
+	/** 2 = matched by reading the notes. Older results came from a looser
+	 *  look at the photos and are not kept. */
+	v?: number;
 };
 
 function queryKey(query: string): string {
@@ -71,13 +74,42 @@ function load(): VisionJob[] {
 			localStorage.getItem(STORAGE) ?? "[]",
 		);
 		if (!Array.isArray(parsed)) return [];
-		return (parsed as VisionJob[]).filter(
-			(job) =>
-				typeof job?.id === "string" &&
-				typeof job.query === "string" &&
-				Array.isArray(job.candidates) &&
-				Array.isArray(job.matches),
-		);
+		return (parsed as VisionJob[])
+			.filter(
+				(job) =>
+					typeof job?.id === "string" &&
+					typeof job.query === "string" &&
+					Array.isArray(job.candidates) &&
+					Array.isArray(job.matches),
+			)
+			.flatMap((job): VisionJob[] => {
+				if (job.v === 2) return [job];
+				// A search from before the notes: its matches were too loose.
+				// If its list of people is still here it starts over (quick:
+				// only the notes are read); a finished one has no list left.
+				if (job.candidates.length === 0) return [];
+				const people = [
+					...new Map(
+						job.candidates.map((candidate) => [
+							candidate.id,
+							candidate,
+						]),
+					).values(),
+				];
+				return [
+					{
+						...job,
+						status: "queued",
+						candidates: people,
+						done: 0,
+						total: people.length,
+						matches: [],
+						retried: [],
+						failed: false,
+						v: 2,
+					},
+				];
+			});
 	} catch {
 		return [];
 	}
@@ -144,6 +176,7 @@ class VisionQueue {
 			failed: false,
 			createdAt: Date.now(),
 			thumbs,
+			v: 2,
 		};
 		// A new search for the same text replaces its old result.
 		this.#set([

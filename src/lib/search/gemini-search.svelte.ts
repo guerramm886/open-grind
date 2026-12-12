@@ -364,8 +364,8 @@ export async function geminiDescribeBatch({
 				text:
 					`Te paso fotos de ${order.length} perfiles; las de cada uno vienen después de su número ("Perfil N:") y pueden ser una o dos de la misma persona. ` +
 					`Para CADA perfil escribí una ficha en español, en una sola línea de hasta 45 palabras, con lo que se VE: ` +
-					`pelo (color real: rubio, castaño, negro, pelirrojo, canoso, teñido; largo; o rapado/calvo), ` +
-					`piel (blanca, trigueña, morena o negra), barba o bigote, vello corporal, ` +
+					`pelo (decí SIEMPRE el color real, eligiendo entre: rubio, castaño claro, castaño oscuro, negro, pelirrojo, teñido de otro color; aparte decí si tiene canas: "con canas", "canoso" o "sin canas"; el largo; o rapado/calvo), ` +
+					`piel (blanca, trigueña, morena, negra, o amarilla si tiene rasgos orientales/asiáticos: en ese caso escribí "piel amarilla, rasgos orientales"), ` +
 					`contextura (delgado, atlético, musculoso, promedio, robusto, gordo), edad aparente (por ejemplo "unos 25"), ` +
 					`tatuajes, piercings, anteojos, gorra, ropa, qué se ve (cara, torso desnudo, cuerpo entero, cola, desnudo), rasgos llamativos, lugar y objetos. ` +
 					`No inventes: lo que no se ve, decilo ("no se ve la cara", "pelo no visible"). Si no hay una persona, decí qué hay ("dibujo", "paisaje", "texto"). ` +
@@ -430,7 +430,8 @@ export async function geminiPickFromNotes({
 					`Búsqueda: "${query}". ` +
 					`Devolvé los números de las fichas de las personas que cumplen la búsqueda, entendida como la diría alguien en Argentina hablando del aspecto de una persona: ` +
 					`"rubio" = pelo rubio (también rubio oscuro o teñido de rubio); "negro" = persona de piel negra (NO el color del pelo ni de la ropa); ` +
-					`"morocho" = pelo oscuro o piel morena; "colorado" = pelirrojo; "pelado" = calvo o rapado; "oso" = robusto y velludo; "twink" = joven, delgado y lampiño. ` +
+					`"morocho" = pelo oscuro o piel morena; "castaño" = castaño claro u oscuro; "canoso" o "canas" = con canas; "oriental", "asiático" o "chino" = piel amarilla o rasgos orientales; "baby face" = cara aniñada; ` +
+					`"colorado" = pelirrojo; "pelado" = calvo o rapado; "oso" = robusto y velludo; "twink" = joven, delgado y lampiño. ` +
 					`Incluí solo las fichas que lo dicen o lo dejan claro. Si la ficha no menciona ese rasgo o dice que no se ve, NO la incluyas. ` +
 					`Contestá solo la lista de números (vacía si ninguna cumple).\n\n` +
 					list,

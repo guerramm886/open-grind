@@ -9,6 +9,7 @@ mod appimage;
 mod context_menu;
 mod desktop_entry;
 mod error;
+mod fichas_store;
 mod gallery;
 mod haptics;
 mod hex;
@@ -292,6 +293,9 @@ pub fn run() {
             archive_store::archive_index_merge,
             archive_store::archive_store_to_gallery,
             archive_store::gallery_folder_visibility,
+            fichas_store::fichas_read,
+            fichas_store::fichas_append,
+            fichas_store::fichas_replace,
             home_server::home_server_list,
             home_server::home_server_upload,
             home_server::home_server_settings,
