@@ -116,10 +116,13 @@ export const videoMessageSchema = messageBaseSchema.safeExtend({
 		url: mediaUrlSchema.nullable(),
 		fileCacheKey: z.string().optional(),
 		contentType: z.string().nullable(),
-		length: z.int().nonnegative(),
+		// The copy fetched to play it carries real values: a duration
+		// with decimals, or none, must not turn it into an unknown message
+		// (that fetch already used up one view).
+		length: z.number().nonnegative().nullable().optional(),
 		maxViews: z.int().nonnegative().nullable(),
 		looping: z.boolean().nullable(),
-		viewsRemaining: z.int().nonnegative().optional(),
+		viewsRemaining: z.int().nonnegative().nullable().optional(),
 	}),
 });
 
@@ -209,7 +212,7 @@ export const privateVideoMessageSchema = messageBaseSchema.safeExtend({
 	type: z.literal("PrivateVideo"),
 	body: z.object({
 		...videoMessageSchema.shape.body.shape,
-		viewCount: z.int().nonnegative().nullable(),
+		viewCount: z.int().nonnegative().nullable().optional(),
 	}),
 });
 

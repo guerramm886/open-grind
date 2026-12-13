@@ -35,7 +35,10 @@
 
 	const media = new MessageMediaState();
 
-	let viewsRemaining = $derived(message.viewsRemaining ?? 0);
+	// Grindr only sends a view count for videos with a limit. With none, the
+	// video can still be opened: only an explicit 0 means it is used up.
+	const UNKNOWN_VIEWS = 1;
+	let viewsRemaining = $derived(message.viewsRemaining ?? UNKNOWN_VIEWS);
 
 	const playable = $derived(delivered && viewsRemaining > 0);
 
@@ -85,6 +88,14 @@
 			throw new Error(`Expected a video message, got ${refetched.type}`);
 		}
 		const src = proxyMediaUrl(refetched.body.url, { as: "video" });
+		console.info("[video] refetched", {
+			type: refetched.type,
+			hasUrl: refetched.body.url !== null,
+			contentType: refetched.body.contentType,
+			length: refetched.body.length,
+			maxViews: refetched.body.maxViews,
+			viewsRemaining: refetched.body.viewsRemaining,
+		});
 		if (src === null) return null;
 		// Received expiring video: keep it with the rest of what they sent.
 		if (!isOut && refetched.body.url) {
@@ -100,7 +111,7 @@
 		}
 		return {
 			video: { src, loop: refetched.body.looping === true },
-			viewsLeft: refetched.body.viewsRemaining ?? 0,
+			viewsLeft: refetched.body.viewsRemaining ?? UNKNOWN_VIEWS,
 		};
 	}
 

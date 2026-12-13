@@ -132,16 +132,24 @@ describe("video message", () => {
 
 	it("greys out a video without views left, received or sent", () => {
 		for (const isOut of [false, true]) {
-			for (const viewsRemaining of [0, undefined]) {
-				const { queryByRole, getByText, container, unmount } =
-					renderVideo({ body: { viewsRemaining }, isOut });
+			const { queryByRole, getByText, container, unmount } = renderVideo({
+				body: { viewsRemaining: 0 },
+				isOut,
+			});
 
-				expect(queryByRole("button", PLAY)).toBeNull();
-				expect(container.querySelector(SPENT)).not.toBeNull();
-				expect(getByText("Expiring video")).toBeTruthy();
-				unmount();
-			}
+			expect(queryByRole("button", PLAY)).toBeNull();
+			expect(container.querySelector(SPENT)).not.toBeNull();
+			expect(getByText("Expiring video")).toBeTruthy();
+			unmount();
 		}
+	});
+
+	it("lets a video with no view count be opened", () => {
+		const { getByRole } = renderVideo({
+			body: { maxViews: null, viewsRemaining: undefined },
+		});
+
+		expect(getByRole("button", PLAY)).toBeTruthy();
 	});
 
 	it("spends a view by refetching the message and plays the refetched url", async () => {
