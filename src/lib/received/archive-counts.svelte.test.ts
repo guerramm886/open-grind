@@ -176,6 +176,9 @@ describe("Recibidos counts", { timeout: 60_000 }, () => {
 				"profile:816:x": entry("profile:816:x", "816:111", 816, 5),
 				new1: entry("new1", "816:222", 816, 30),
 				other: entry("other", "500:222", 500, 40),
+				another: entry("another", "600:111", 600, 41),
+				// Your own album, shared in a chat: filed under your number.
+				myAlbum: entry("myAlbum", "700:222", 222, 50),
 			}),
 		);
 		vi.resetModules();
@@ -189,8 +192,15 @@ describe("Recibidos counts", { timeout: 60_000 }, () => {
 		]);
 		expect(archive.sentCountForPerson("816:222")).toBe(3);
 		expect(archive.sentCountForPerson("816:111")).toBe(3);
-		// A chat with nothing saved yet still finds its person.
-		expect(archive.sentCountForPerson("816:333")).toBe(3);
+		// A new chat of theirs with one of your accounts finds them too.
+		expect(ids(archive.entriesForPerson("900:222"))).toEqual([]);
+		// What you shared yourself never shows as someone else's: not in a
+		// chat with nothing saved, not in the chat you shared it in.
+		expect(ids(archive.entriesForPerson("800:222"))).toEqual([]);
+		expect(ids(archive.entriesForPerson("700:222"))).toEqual(["myAlbum"]);
+		expect(ids(archive.entriesForPerson("600:111"))).toEqual(["another"]);
+		// An unknown account of yours joins nothing.
+		expect(archive.sentCountForPerson("816:333")).toBe(0);
 		expect(ids(archive.entriesForPerson("500:222"))).toEqual(["other"]);
 		// The per-chat list is untouched.
 		expect(ids(archive.entriesFor("816:222"))).toEqual(["new1"]);

@@ -1,4 +1,4 @@
-import { nearestScrollableAncestor } from "$lib/util/scroll";
+import { whenScrollerKnown } from "$lib/util/scroll";
 
 export const TRANSPARENT_PIXEL =
 	"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
@@ -67,27 +67,36 @@ export function loadWhenVisible(
 		return { destroy: () => {} };
 	}
 
-	const scroller = nearestScrollableAncestor(node);
-	const fling = scroller ? flingOf(scroller) : null;
+	let fling: Fling | null = null;
+	let observer: IntersectionObserver | null = null;
 	let live = true;
 	let visible = false;
 	let onScreen = false;
 
-	const observer = new IntersectionObserver(
-		(entries) => {
-			const entry = entries.at(-1);
-			if (!entry) return;
-			visible = entry.isIntersecting;
-			onScreen = visible && reachesViewport(entry);
-			attempt();
-		},
-		{ root: scroller, rootMargin: `${PREFETCH_MARGIN_PX}px` },
-	);
+	// Finding what this sits in is put off a moment and done for every
+	// photo of the screen at once (see whenScrollerKnown).
+	const stopWaiting = whenScrollerKnown(node, (scroller) => {
+		if (!live) return;
+		fling = scroller ? flingOf(scroller) : null;
+		observer = new IntersectionObserver(
+			(entries) => {
+				const entry = entries.at(-1);
+				if (!entry) return;
+				visible = entry.isIntersecting;
+				onScreen = visible && reachesViewport(entry);
+				attempt();
+			},
+			{ root: scroller, rootMargin: `${PREFETCH_MARGIN_PX}px` },
+		);
+		observer.observe(node);
+		fling?.waiting.add(attempt);
+	});
 
 	function release() {
 		if (!live) return;
 		live = false;
-		observer.disconnect();
+		stopWaiting();
+		observer?.disconnect();
 		if (!fling) return;
 		fling.waiting.delete(attempt);
 		if (fling.waiting.size === 0) fling.stop();
@@ -100,7 +109,5 @@ export function loadWhenVisible(
 		commit?.();
 	}
 
-	observer.observe(node);
-	fling?.waiting.add(attempt);
 	return { destroy: release };
 }

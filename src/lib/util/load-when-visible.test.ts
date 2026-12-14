@@ -89,30 +89,36 @@ describe("loadWhenVisible", () => {
 		FakeIntersectionObserver.latest = null;
 	});
 
-	it("commits once the node comes into view", () => {
+	it("commits once the node comes into view", async () => {
 		const { node } = mount();
 		const commit = vi.fn();
 
 		loadWhenVisible(node, commit);
+		// The observer is set up a moment later, with the rest of the screen.
+		await Promise.resolve();
 		FakeIntersectionObserver.latest?.deliver("on-screen");
 
 		expect(commit).toHaveBeenCalledOnce();
 	});
 
-	it("never commits while the node stays out of view", () => {
+	it("never commits while the node stays out of view", async () => {
 		const { node } = mount();
 		const commit = vi.fn();
 
 		loadWhenVisible(node, commit);
+		// The observer is set up a moment later, with the rest of the screen.
+		await Promise.resolve();
 		FakeIntersectionObserver.latest?.deliver("away");
 
 		expect(commit).not.toHaveBeenCalled();
 	});
 
-	it("holds a prefetch back through a fling and issues it once scrolling settles", () => {
+	it("holds a prefetch back through a fling and issues it once scrolling settles", async () => {
 		const { scroller, node } = mount();
 		const commit = vi.fn();
 		loadWhenVisible(node, commit);
+		// The observer is set up a moment later, with the rest of the screen.
+		await Promise.resolve();
 
 		scrollBy(scroller, { distance: 1000, overMs: 100 });
 		FakeIntersectionObserver.latest?.deliver("prefetch");
@@ -123,10 +129,12 @@ describe("loadWhenVisible", () => {
 		expect(commit).toHaveBeenCalledOnce();
 	});
 
-	it("loads what is already on screen without waiting for the fling to end", () => {
+	it("loads what is already on screen without waiting for the fling to end", async () => {
 		const { scroller, node } = mount();
 		const commit = vi.fn();
 		loadWhenVisible(node, commit);
+		// The observer is set up a moment later, with the rest of the screen.
+		await Promise.resolve();
 
 		scrollBy(scroller, { distance: 1000, overMs: 100 });
 		FakeIntersectionObserver.latest?.deliver("on-screen");
@@ -134,10 +142,12 @@ describe("loadWhenVisible", () => {
 		expect(commit).toHaveBeenCalledOnce();
 	});
 
-	it("does not hold back a load during an ordinary scroll", () => {
+	it("does not hold back a load during an ordinary scroll", async () => {
 		const { scroller, node } = mount();
 		const commit = vi.fn();
 		loadWhenVisible(node, commit);
+		// The observer is set up a moment later, with the rest of the screen.
+		await Promise.resolve();
 
 		scrollBy(scroller, { distance: 50, overMs: 100 });
 		FakeIntersectionObserver.latest?.deliver("on-screen");
@@ -145,22 +155,25 @@ describe("loadWhenVisible", () => {
 		expect(commit).toHaveBeenCalledOnce();
 	});
 
-	it("commits at most once", () => {
+	it("commits at most once", async () => {
 		const { node } = mount();
 		const commit = vi.fn();
 
 		loadWhenVisible(node, commit);
+		// The observer is set up a moment later, with the rest of the screen.
+		await Promise.resolve();
 		FakeIntersectionObserver.latest?.deliver("on-screen");
 		FakeIntersectionObserver.latest?.deliver("on-screen");
 
 		expect(commit).toHaveBeenCalledOnce();
 	});
 
-	it("stops listening once destroyed", () => {
+	it("stops listening once destroyed", async () => {
 		const { scroller, node } = mount();
 		const commit = vi.fn();
 
 		const { destroy } = loadWhenVisible(node, commit);
+		await Promise.resolve();
 		scrollBy(scroller, { distance: 1000, overMs: 100 });
 		FakeIntersectionObserver.latest?.deliver("prefetch");
 		destroy();
@@ -169,17 +182,19 @@ describe("loadWhenVisible", () => {
 		expect(commit).not.toHaveBeenCalled();
 	});
 
-	it("loads straight away where the browser cannot observe visibility", () => {
+	it("loads straight away where the browser cannot observe visibility", async () => {
 		const { node } = mount();
 		const commit = vi.fn();
 		vi.stubGlobal("IntersectionObserver", undefined);
 
 		loadWhenVisible(node, commit);
+		// The observer is set up a moment later, with the rest of the screen.
+		await Promise.resolve();
 
 		expect(commit).toHaveBeenCalledOnce();
 	});
 
-	it("observes nothing when there is no load to commit", () => {
+	it("observes nothing when there is no load to commit", async () => {
 		const { node } = mount();
 
 		loadWhenVisible(node, undefined);

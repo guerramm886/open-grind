@@ -78,6 +78,8 @@ function renderLazySkeleton() {
 }
 
 async function comeIntoView(image: HTMLImageElement) {
+	// The observer is set up a moment after the image is added.
+	await Promise.resolve();
 	FakeIntersectionObserver.latest!.enter();
 	await tick();
 	return image;
@@ -185,6 +187,7 @@ describe("MediaImage", () => {
 			TRANSPARENT_PIXEL,
 		);
 
+		await Promise.resolve();
 		FakeIntersectionObserver.latest?.enter();
 		await tick();
 

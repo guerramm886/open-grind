@@ -34,11 +34,12 @@ class FakeIntersectionObserver {
 	disconnect() {}
 }
 
-function observed() {
+async function observed() {
 	const handle = vi.fn();
 	const { destroy } = observeIntersection(document.createElement("div"), {
 		handle,
 	});
+	await Promise.resolve();
 	const observer = FakeIntersectionObserver.latest;
 	if (observer === null) throw new Error("nothing is observed");
 	return { handle, observer, destroy };
@@ -53,8 +54,8 @@ afterEach(() => {
 });
 
 describe("observeIntersection", () => {
-	it("fires when a batch ends inside the view", () => {
-		const { handle, observer, destroy } = observed();
+	it("fires when a batch ends inside the view", async () => {
+		const { handle, observer, destroy } = await observed();
 
 		observer.deliver([false, true]);
 
@@ -62,8 +63,8 @@ describe("observeIntersection", () => {
 		destroy();
 	});
 
-	it("stays quiet when a batch ends outside the view", () => {
-		const { handle, observer, destroy } = observed();
+	it("stays quiet when a batch ends outside the view", async () => {
+		const { handle, observer, destroy } = await observed();
 
 		observer.deliver([true, false]);
 

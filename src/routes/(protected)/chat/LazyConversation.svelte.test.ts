@@ -168,10 +168,12 @@ describe("LazyConversation", () => {
 		expect(container.querySelector(PLACEHOLDER)).toBeNull();
 	});
 
-	it("lets a row scrolled into view jump ahead of offscreen rows", () => {
+	it("lets a row scrolled into view jump ahead of offscreen rows", async () => {
 		const { queue, runFrame } = frameQueue();
 		const above = renderRow({ conversationId: "a:1", eager: false, queue });
 		const below = renderRow({ conversationId: "b:2", eager: false, queue });
+		// Rows start being watched a moment after they are added.
+		await Promise.resolve();
 
 		FakeIntersectionObserver.enter({
 			node: below.container.querySelector(PLACEHOLDER)!,
@@ -185,7 +187,7 @@ describe("LazyConversation", () => {
 		expect(rowLink({ container: above.container })).toBeNull();
 	});
 
-	it("mounts a row on screen before a row only near the screen", () => {
+	it("mounts a row on screen before a row only near the screen", async () => {
 		const { queue, runFrame } = frameQueue();
 		const near = renderRow({ conversationId: "a:1", eager: false, queue });
 		const onScreen = renderRow({
@@ -193,6 +195,7 @@ describe("LazyConversation", () => {
 			eager: false,
 			queue,
 		});
+		await Promise.resolve();
 
 		FakeIntersectionObserver.enter({
 			node: near.container.querySelector(PLACEHOLDER)!,

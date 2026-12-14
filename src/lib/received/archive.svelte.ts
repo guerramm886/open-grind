@@ -843,35 +843,55 @@ class ReceivedArchive {
 	#byProfileCache: {
 		from: Record<string, ArchivedEntry>;
 		map: Map<number, ArchivedEntry[]>;
+		mine: Set<number>;
 	} | null = null;
+
+	/** Your own accounts, told from what is saved: the side of the chats
+	 *  that received from two or more different people. What you shared
+	 *  yourself (your own album) is filed under your number, and must never
+	 *  be taken for the other person's. */
+	#myAccounts(): Set<number> {
+		this.#byProfile();
+		return this.#byProfileCache?.mine ?? new Set();
+	}
 
 	#byProfile(): Map<number, ArchivedEntry[]> {
 		const entries = this.#entries;
 		if (this.#byProfileCache?.from === entries)
 			return this.#byProfileCache.map;
 		const map = new Map<number, ArchivedEntry[]>();
+		const sendersTo = new Map<number, Set<number>>();
 		for (const entry of Object.values(entries)) {
 			if (entry.profileId === null) continue;
 			const list = map.get(entry.profileId);
 			if (list) list.push(entry);
 			else map.set(entry.profileId, [entry]);
+			for (const side of entry.conversationId.split(":").map(Number)) {
+				if (side === entry.profileId || !Number.isFinite(side)) continue;
+				const senders = sendersTo.get(side);
+				if (senders) senders.add(entry.profileId);
+				else sendersTo.set(side, new Set([entry.profileId]));
+			}
 		}
-		this.#byProfileCache = { from: entries, map };
+		const mine = new Set<number>();
+		for (const [side, senders] of sendersTo)
+			if (senders.size >= 2) mine.add(side);
+		this.#byProfileCache = { from: entries, map, mine };
 		return map;
 	}
 
 	/** Who this chat is with, when what is saved tells. */
 	#personOf(conversationId: string): number | null {
-		const own = this.#byConversation().get(conversationId);
-		const known = own?.find((entry) => entry.profileId !== null);
-		if (known) return known.profileId;
-		// Nothing saved from this chat yet: a chat id is "them:you" or
-		// "you:them", and only they have things saved under their number.
-		const sides = conversationId
-			.split(":")
-			.map(Number)
-			.filter((side) => this.#byProfile().has(side));
-		return sides.length === 1 ? (sides[0] ?? null) : null;
+		const mine = this.#myAccounts();
+		// Without two people to tell your accounts by, nothing is joined:
+		// better each chat on its own than your album under someone else.
+		if (mine.size === 0) return null;
+		const sides = conversationId.split(":").map(Number);
+		// Only a chat between one of your accounts and someone else.
+		if (sides.length !== 2 || !sides.some((side) => mine.has(side)))
+			return null;
+		const them = sides.filter((side) => !mine.has(side));
+		return them.length === 1 ? (them[0] ?? null) : null;
 	}
 
 	/** Everything saved of this chat's person, also what they sent to another
