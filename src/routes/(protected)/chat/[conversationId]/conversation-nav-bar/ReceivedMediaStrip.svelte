@@ -10,7 +10,7 @@
 	// kept away from the cross so neither is tapped by mistake. We mark that we
 	// came from the chat so back (and the cross) return here.
 	const conversationId = $derived(page.params.conversationId ?? "");
-	const count = $derived(receivedArchive.sentCount(conversationId));
+	const count = $derived(receivedArchive.sentCountForPerson(conversationId));
 </script>
 
 <a

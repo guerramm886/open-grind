@@ -249,8 +249,10 @@ function archivedOnlyItems(
 	conversationId: string,
 	liveIds: ReadonlySet<string>,
 ): ReceivedItem[] {
+	// Also what the same person sent to another account of yours: it shows
+	// here too, from the saved copy.
 	return receivedArchive
-		.entriesFor(conversationId)
+		.entriesForPerson(conversationId)
 		.filter((entry) => !liveIds.has(entry.id))
 		.map((entry): ReceivedItem => {
 			let source: ReceivedItem["source"] = "direct";

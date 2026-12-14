@@ -38,6 +38,8 @@
 		if (job.status === "running")
 			return `Mirando fotos ${Math.min(job.done, job.total)}/${job.total} · ${found}`;
 		if (job.status === "error") return "Gemini la rechazó";
+		if (job.status === "paused" && job.waitingWifi)
+			return `En pausa (sigue con Wi-Fi) · ${Math.min(job.done, job.total)}/${job.total} · ${found}`;
 		if (job.status === "paused")
 			return `En pausa (Gemini sin cuota) · ${Math.min(job.done, job.total)}/${job.total} · ${found}`;
 		return `Lista · ${found}`;

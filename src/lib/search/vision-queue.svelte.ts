@@ -58,7 +58,24 @@ export type VisionJob = {
 	/** 2 = matched by reading the notes. Older results came from a looser
 	 *  look at the photos and are not kept. */
 	v?: number;
+	/** Paused because what is left needs photos looked at and the phone is
+	 *  on mobile data; carries on by itself with Wi-Fi. */
+	waitingWifi?: boolean;
 };
+
+type Connection = EventTarget & { type?: string };
+
+function connection(): Connection | null {
+	if (typeof navigator === "undefined") return null;
+	return (navigator as { connection?: Connection }).connection ?? null;
+}
+
+/** Looking at photos downloads and sends a lot (hundreds of MB over a few
+ *  thousand profiles), so it only happens off mobile data. A connection the
+ *  system does not name (desktop, web) counts as fine. */
+export function onMobileData(): boolean {
+	return connection()?.type === "cellular";
+}
 
 function queryKey(query: string): string {
 	return query.trim().toLocaleLowerCase();
@@ -129,6 +146,15 @@ class VisionQueue {
 	constructor() {
 		// Pick up whatever was pending when the app was last closed.
 		if (this.jobs.some(isPending)) queueMicrotask(() => void this.#pump());
+		queueMicrotask(() => this.#resumeWithWifi());
+		connection()?.addEventListener("change", () => this.#resumeWithWifi());
+	}
+
+	/** Back on Wi-Fi: the searches that were waiting for it carry on. */
+	#resumeWithWifi(): void {
+		if (onMobileData()) return;
+		for (const job of this.jobs)
+			if (job.status === "paused" && job.waitingWifi) this.resume(job.id);
 	}
 
 	get pendingCount(): number {
@@ -191,7 +217,7 @@ class VisionQueue {
 	resume(id: string): void {
 		const job = this.#get(id);
 		if (!job || job.status !== "paused") return;
-		this.#patch(id, { status: "queued" });
+		this.#patch(id, { status: "queued", waitingWifi: false });
 		void this.#pump();
 	}
 
@@ -260,6 +286,7 @@ class VisionQueue {
 		id: string,
 		query: string,
 		batch: VisionCandidate[],
+		describe: boolean,
 	): Promise<StepResult> {
 		const shouldStop = () => !this.#get(id);
 		const result: StepResult = {
@@ -268,9 +295,9 @@ class VisionQueue {
 			fatal: false,
 			rateLimited: false,
 		};
-		const missing = batch.filter(
-			(candidate) => !photoFichas.has(candidate.mediaHash),
-		);
+		const missing = describe
+			? batch.filter((candidate) => !photoFichas.has(candidate.mediaHash))
+			: [];
 		for (let start = 0; start < missing.length; start += DESCRIBE_BATCH) {
 			const group = missing.slice(start, start + DESCRIBE_BATCH);
 			const described = await geminiDescribeBatch({
@@ -326,11 +353,42 @@ class VisionQueue {
 			// few per request); then the notes of the whole step are read in
 			// one text request. Second tries go a few at a time: a photo
 			// Gemini refuses must not take many neighbours down again.
-			const rest = job.candidates.slice(job.done);
+			let rest = job.candidates.slice(job.done);
+			// On mobile data no photo is looked at: the people who already
+			// have a note (even an older one) go first, and the search waits
+			// for Wi-Fi once only the others are left.
+			const describe = !onMobileData();
+			if (!describe) {
+				const noted = rest.filter(
+					(candidate) => photoFichas.get(candidate.mediaHash) !== null,
+				);
+				if (noted.length === 0) {
+					this.#patch(id, { status: "paused", waitingWifi: true });
+					toast.warning(
+						`«${job.query}» quedó en pausa: lo que falta necesita mirar fotos y eso se hace solo con Wi-Fi. Sigue sola al conectarte.`,
+					);
+					return `«${job.query}»: en pausa hasta tener Wi-Fi`;
+				}
+				if (noted.length < rest.length) {
+					const waiting = rest.filter(
+						(candidate) =>
+							photoFichas.get(candidate.mediaHash) === null,
+					);
+					this.#patch(id, {
+						candidates: [
+							...job.candidates.slice(0, job.done),
+							...noted,
+							...waiting,
+						],
+					});
+				}
+				rest = noted;
+			}
 			const size =
 				job.done >= job.total
 					? RETRY_STEP
-					: rest
+					: describe &&
+						  rest
 								.slice(0, TEXT_BATCH)
 								.some(
 									(candidate) =>
@@ -339,7 +397,7 @@ class VisionQueue {
 						? DESCRIBE_STEP
 						: TEXT_BATCH;
 			const batch = rest.slice(0, size);
-			const result = await this.#lookAt(id, job.query, batch);
+			const result = await this.#lookAt(id, job.query, batch, describe);
 			const current = this.#get(id);
 			if (!current) return null;
 			if (result.fatal) {
@@ -359,7 +417,11 @@ class VisionQueue {
 			if (result.rateLimited) {
 				// Out of quota: keep what is left for later instead of
 				// counting these photos as looked at.
-				this.#patch(id, { status: "paused", matches });
+				this.#patch(id, {
+					status: "paused",
+					waitingWifi: false,
+					matches,
+				});
 				toast.warning(
 					`Gemini se quedó sin cuota en «${current.query}». Quedó en pausa: tocá Seguir más tarde.`,
 				);

@@ -150,6 +150,53 @@ describe("Recibidos counts", { timeout: 60_000 }, () => {
 		expect(archive.savedPeople()).toEqual(oldSavedPeople(entries, people));
 	});
 
+	it("show a person everything they sent, whichever account got it", async () => {
+		const entry = (
+			id: string,
+			conversationId: string,
+			profileId: number | null,
+			savedAt: number,
+		): ArchivedEntry => ({
+			id,
+			conversationId,
+			profileId,
+			kind: "image",
+			contentType: "image/jpeg",
+			name: null,
+			albumId: null,
+			savedAt,
+			fileName: id,
+		});
+		localStorage.clear();
+		localStorage.setItem(
+			"received-archive-manifest-v1",
+			JSON.stringify({
+				old1: entry("old1", "816:111", 816, 10),
+				old2: entry("old2", "816:111", 816, 20),
+				"profile:816:x": entry("profile:816:x", "816:111", 816, 5),
+				new1: entry("new1", "816:222", 816, 30),
+				other: entry("other", "500:222", 500, 40),
+			}),
+		);
+		vi.resetModules();
+		const { receivedArchive: archive } = await import("./archive.svelte");
+		const ids = (list: ArchivedEntry[]) => list.map((item) => item.id);
+		expect(ids(archive.entriesForPerson("816:222"))).toEqual([
+			"new1",
+			"old2",
+			"old1",
+			"profile:816:x",
+		]);
+		expect(archive.sentCountForPerson("816:222")).toBe(3);
+		expect(archive.sentCountForPerson("816:111")).toBe(3);
+		// A chat with nothing saved yet still finds its person.
+		expect(archive.sentCountForPerson("816:333")).toBe(3);
+		expect(ids(archive.entriesForPerson("500:222"))).toEqual(["other"]);
+		// The per-chat list is untouched.
+		expect(ids(archive.entriesFor("816:222"))).toEqual(["new1"]);
+		expect(archive.entriesForPerson("999:888")).toEqual([]);
+	});
+
 	it("follow a change in a person's details", async () => {
 		const archive = await loadArchive();
 		archive.savedPeople();

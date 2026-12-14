@@ -838,6 +838,63 @@ class ReceivedArchive {
 		return this.#byConversation().get(conversationId)?.length ?? 0;
 	}
 
+	// Saved items grouped by who sent them. The same person has one chat per
+	// account of yours they wrote to; what they sent is theirs all the same.
+	#byProfileCache: {
+		from: Record<string, ArchivedEntry>;
+		map: Map<number, ArchivedEntry[]>;
+	} | null = null;
+
+	#byProfile(): Map<number, ArchivedEntry[]> {
+		const entries = this.#entries;
+		if (this.#byProfileCache?.from === entries)
+			return this.#byProfileCache.map;
+		const map = new Map<number, ArchivedEntry[]>();
+		for (const entry of Object.values(entries)) {
+			if (entry.profileId === null) continue;
+			const list = map.get(entry.profileId);
+			if (list) list.push(entry);
+			else map.set(entry.profileId, [entry]);
+		}
+		this.#byProfileCache = { from: entries, map };
+		return map;
+	}
+
+	/** Who this chat is with, when what is saved tells. */
+	#personOf(conversationId: string): number | null {
+		const own = this.#byConversation().get(conversationId);
+		const known = own?.find((entry) => entry.profileId !== null);
+		if (known) return known.profileId;
+		// Nothing saved from this chat yet: a chat id is "them:you" or
+		// "you:them", and only they have things saved under their number.
+		const sides = conversationId
+			.split(":")
+			.map(Number)
+			.filter((side) => this.#byProfile().has(side));
+		return sides.length === 1 ? (sides[0] ?? null) : null;
+	}
+
+	/** Everything saved of this chat's person, also what they sent to another
+	 *  account of yours (another chat). Newest first. */
+	entriesForPerson(conversationId: string): ArchivedEntry[] {
+		const own = this.#byConversation().get(conversationId) ?? [];
+		const person = this.#personOf(conversationId);
+		const theirs = person === null ? [] : (this.#byProfile().get(person) ?? []);
+		if (theirs.length === 0) return own.slice();
+		const all = new Map<string, ArchivedEntry>();
+		for (const entry of own) all.set(entry.id, entry);
+		for (const entry of theirs) all.set(entry.id, entry);
+		return [...all.values()].sort((a, b) => b.savedAt - a.savedAt);
+	}
+
+	/** Photos and videos this chat's person sent, whichever account of yours
+	 *  they sent them to (their profile photos left out). */
+	sentCountForPerson(conversationId: string): number {
+		return this.entriesForPerson(conversationId).filter(
+			(entry) => !entry.id.startsWith("profile:"),
+		).length;
+	}
+
 	#sentCache: {
 		from: Record<string, ArchivedEntry>;
 		byConversation: Map<string, number>;
