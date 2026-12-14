@@ -18,6 +18,7 @@
 	import AutomaticUpdatesSetting from "./AutomaticUpdatesSetting.svelte";
 	import BackdropBlurSetting from "./BackdropBlurSetting.svelte";
 	import BackupSetting from "./BackupSetting.svelte";
+	import ChatVaultSetting from "./ChatVaultSetting.svelte";
 	import HomeServerSetting from "./HomeServerSetting.svelte";
 	import PhoneTransferSetting from "./PhoneTransferSetting.svelte";
 	import SyncDevicesSetting from "./SyncDevicesSetting.svelte";
@@ -75,6 +76,7 @@
 {/if}
 <PhoneTransferSetting />
 <HomeServerSetting />
+<ChatVaultSetting />
 <BackupSetting />
 <h2>Pantalla</h2>
 <UnitsSetting />

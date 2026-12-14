@@ -4,6 +4,12 @@
 // (IndexedDB, a few MB at most). After the first full pass only chats with
 // new activity are read again, and only their newest messages.
 
+// In the app the text lives in a file in the app's own folder (the webview's
+// storage can be cleared by Android when space runs low); what an older
+// version left in IndexedDB moves there. On the web it stays in IndexedDB.
+
+import { invoke, isTauri } from "@tauri-apps/api/core";
+
 import { getConversations } from "$lib/api/messaging/conversations";
 import {
 	ConversationUnavailableError,
@@ -13,13 +19,68 @@ import {
 /** [when, 1 if I sent it, text] */
 type Line = [number, 0 | 1, string];
 
-type ChatDoc = {
+export type ChatDoc = {
 	id: string;
 	name: string;
 	/** Newest message already read (ms). */
 	newest: number;
 	lines: Line[];
 };
+
+function isLine(value: unknown): value is Line {
+	return (
+		Array.isArray(value) &&
+		typeof value[0] === "number" &&
+		(value[1] === 0 || value[1] === 1) &&
+		typeof value[2] === "string"
+	);
+}
+
+/** A chat as read from a file or a copy; null when it is not one. */
+export function asChatDoc(value: unknown): ChatDoc | null {
+	if (typeof value !== "object" || value === null) return null;
+	const { id, name, newest, lines } = value as Partial<ChatDoc>;
+	if (typeof id !== "string" || !Array.isArray(lines)) return null;
+	return {
+		id,
+		name: typeof name === "string" ? name : "Sin nombre",
+		newest: typeof newest === "number" ? newest : 0,
+		lines: lines.filter(isLine),
+	};
+}
+
+/** The file's lines; a chat written twice keeps its last line, and a
+ *  broken line (cut write) is skipped. */
+export function parseChatLines(content: string): Map<string, ChatDoc> {
+	const found = new Map<string, ChatDoc>();
+	for (const row of content.split("\n")) {
+		if (row.trim() === "") continue;
+		try {
+			const doc = asChatDoc(JSON.parse(row));
+			if (doc) found.set(doc.id, doc);
+		} catch {
+			/* skip */
+		}
+	}
+	return found;
+}
+
+const lineKey = (line: Line) => `${line[0]}|${line[1]}|${line[2]}`;
+
+/** Both copies of a chat as one: every message of either, none twice. */
+export function mergeChatDocs(mine: ChatDoc | undefined, theirs: ChatDoc): ChatDoc {
+	if (!mine) return theirs;
+	const lines = new Map<string, Line>();
+	for (const line of mine.lines) lines.set(lineKey(line), line);
+	for (const line of theirs.lines) lines.set(lineKey(line), line);
+	return {
+		id: mine.id,
+		name: mine.name && mine.name !== "Sin nombre" ? mine.name : theirs.name,
+		// Only what this device itself read up to: the rest is read again.
+		newest: mine.newest,
+		lines: [...lines.values()].sort((a, b) => a[0] - b[0]),
+	};
+}
 
 export type MessageHit = {
 	conversationId: string;
@@ -97,8 +158,26 @@ class MessageSearch {
 		return this.#db;
 	}
 
+	/** The file in the app's folder is in use (else IndexedDB). */
+	#native = false;
+	/** Writes to the file go one after another. */
+	#writing: Promise<void> = Promise.resolve();
+	/** Lines added to the file since it was last written whole. */
+	#appended = 0;
+
 	load(): Promise<void> {
 		this.#loaded ??= (async () => {
+			if (isTauri()) {
+				try {
+					const content = await invoke<string>("chat_texts_read");
+					this.#docs = parseChatLines(content);
+					this.#appended =
+						content.split("\n").filter(Boolean).length - this.#docs.size;
+					this.#native = true;
+				} catch (error) {
+					console.error("[message-search] file not readable", error);
+				}
+			}
 			try {
 				const db = await this.#database();
 				const docs = await new Promise<ChatDoc[]>((resolve, reject) => {
@@ -109,14 +188,94 @@ class MessageSearch {
 					request.onsuccess = () => resolve(request.result as ChatDoc[]);
 					request.onerror = () => reject(request.error ?? new Error("read"));
 				});
-				for (const doc of docs) this.#docs.set(doc.id, doc);
-				this.indexed = this.#docs.size;
-				this.version += 1;
+				// What an older version left in IndexedDB moves to the file.
+				const moved: ChatDoc[] = [];
+				for (const raw of docs) {
+					const doc = asChatDoc(raw);
+					if (!doc) continue;
+					const known = this.#docs.get(doc.id);
+					if (known && known.lines.length >= doc.lines.length) continue;
+					const kept = known
+						? { ...mergeChatDocs(known, doc), newest: Math.max(known.newest, doc.newest) }
+						: doc;
+					this.#docs.set(doc.id, kept);
+					moved.push(kept);
+				}
+				if (this.#native && moved.length > 0) this.#append(moved);
 			} catch (error) {
 				console.error("[message-search] could not load", error);
 			}
+			this.indexed = this.#docs.size;
+			this.version += 1;
 		})();
 		return this.#loaded;
+	}
+
+	#append(docs: ChatDoc[]): void {
+		this.#appended += docs.length;
+		// Now and then the file is written whole, without the old lines of
+		// chats that were written again.
+		if (this.#appended > Math.max(300, this.#docs.size)) {
+			this.#appended = 0;
+			const content = [...this.#docs.values()]
+				.map((doc) => JSON.stringify(doc) + "\n")
+				.join("");
+			this.#writing = this.#writing
+				.then(() => invoke("chat_texts_replace", { content }))
+				.then(
+					() => undefined,
+					(error: unknown) =>
+						console.error("[message-search] could not rewrite", error),
+				);
+			return;
+		}
+		const lines = docs.map((doc) => JSON.stringify(doc) + "\n").join("");
+		this.#writing = this.#writing
+			.then(() => invoke("chat_texts_append", { lines }))
+			.then(
+				() => undefined,
+				(error: unknown) =>
+					// Still works from memory until the app closes.
+					console.error("[message-search] not saved", error),
+			);
+	}
+
+	/** Every chat kept here, for the copy protected with its own key. */
+	async allDocs(): Promise<ChatDoc[]> {
+		await this.load();
+		return [...this.#docs.values()];
+	}
+
+	/** Add chats from a copy: messages missing here are added, nothing is
+	 *  removed. Returns how many messages were new. */
+	async mergeDocs(docs: readonly ChatDoc[]): Promise<number> {
+		await this.load();
+		let added = 0;
+		for (const doc of docs) {
+			const known = this.#docs.get(doc.id);
+			const merged = mergeChatDocs(known, doc);
+			const gained = merged.lines.length - (known?.lines.length ?? 0);
+			if (gained <= 0) continue;
+			added += gained;
+			await this.#save(merged);
+		}
+		this.#changed(true);
+		return added;
+	}
+
+	/** Other chats with this same person (from another account of yours),
+	 *  oldest first. */
+	chatsWith(profileId: number, exceptConversationId: string): ChatDoc[] {
+		void this.version;
+		const side = String(profileId);
+		return [...this.#docs.values()]
+			.filter(
+				(doc) =>
+					doc.id !== exceptConversationId &&
+					doc.lines.length > 0 &&
+					doc.id.split(":").includes(side),
+			)
+			.sort((a, b) => (a.lines[0]?.[0] ?? 0) - (b.lines[0]?.[0] ?? 0));
 	}
 
 	/** Show new results at most every second and a half while reading. */
@@ -144,6 +303,10 @@ class MessageSearch {
 	async #save(doc: ChatDoc): Promise<void> {
 		this.#docs.set(doc.id, doc);
 		this.#plain.delete(doc.id);
+		if (this.#native) {
+			this.#append([doc]);
+			return;
+		}
 		try {
 			const db = await this.#database();
 			await new Promise<void>((resolve, reject) => {
@@ -261,9 +424,11 @@ class MessageSearch {
 			if (reachedKnown || next === undefined || next === pageKey) break;
 			pageKey = next;
 		}
-		const all = [...(known?.lines ?? []), ...lines.values()].sort(
-			(a, b) => a[0] - b[0],
-		);
+		// By content too: a message that came in a copy is not added again.
+		const byContent = new Map<string, Line>();
+		for (const line of known?.lines ?? []) byContent.set(lineKey(line), line);
+		for (const line of lines.values()) byContent.set(lineKey(line), line);
+		const all = [...byContent.values()].sort((a, b) => a[0] - b[0]);
 		await this.#save({
 			id: chat.id,
 			name: name || known?.name || "Sin nombre",

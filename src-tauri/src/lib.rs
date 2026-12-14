@@ -9,6 +9,7 @@ mod appimage;
 mod context_menu;
 mod desktop_entry;
 mod error;
+mod chat_texts_store;
 mod fichas_store;
 mod gallery;
 mod haptics;
@@ -296,6 +297,9 @@ pub fn run() {
             fichas_store::fichas_read,
             fichas_store::fichas_append,
             fichas_store::fichas_replace,
+            chat_texts_store::chat_texts_read,
+            chat_texts_store::chat_texts_append,
+            chat_texts_store::chat_texts_replace,
             home_server::home_server_list,
             home_server::home_server_upload,
             home_server::home_server_settings,

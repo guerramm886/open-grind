@@ -8,6 +8,7 @@
 	import { getConversationState } from "../conversation-state.svelte";
 	import ChatDecisionButtons from "./ChatDecisionButtons.svelte";
 	import ConversationNavBarProfile from "./ConversationNavBarProfile.svelte";
+	import OldChatsStrip from "./OldChatsStrip.svelte";
 	import ReceivedMediaStrip from "./ReceivedMediaStrip.svelte";
 
 	const conversationState = $derived(getConversationState()());
@@ -52,5 +53,9 @@
 	</div>
 	{#if conversationState.profile !== null}
 		<ReceivedMediaStrip />
+		<OldChatsStrip
+			profileId={conversationState.profile.profileId}
+			conversationId={conversationState.conversationId}
+		/>
 	{/if}
 </ProgressiveBlur>

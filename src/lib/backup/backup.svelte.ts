@@ -54,6 +54,9 @@ const SKIPPED_SETTINGS = new Set([
 	// Home server address and password (see home-server.svelte.ts).
 	"home-server-v1",
 	"home-server-settings-sent-v1",
+	// The key of the chats' copy stays on this phone (see chat-vault.svelte.ts).
+	"chat-vault-pass-v1",
+	"chat-vault-sent-v1",
 ]);
 const SKIPPED_SETTING_PREFIX = "open-grind:app-data:";
 

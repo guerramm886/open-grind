@@ -63,6 +63,7 @@
 		removeFavoriteUser,
 	} from "$lib/api/users/favorites";
 	import { getConversations } from "$lib/chat/conversations-context.svelte";
+	import { chatVault } from "$lib/chat/chat-vault.svelte";
 	import { messageSearch } from "$lib/chat/message-search.svelte";
 	import ApiErrorDisplay from "$lib/components/feedback/ApiErrorDisplay.svelte";
 	import DataRefreshControl from "$lib/components/feedback/DataRefreshControl.svelte";
@@ -139,7 +140,12 @@
 	$effect(() => {
 		void messageSearch.load();
 		const id = conversations.ourProfileId;
-		const timer = setTimeout(() => void messageSearch.update(id), 8000);
+		const timer = setTimeout(
+			() =>
+				// With a key remembered, the locked copy follows what was read.
+				void messageSearch.update(id).then(() => chatVault.autoSave()),
+			8000,
+		);
 		return () => clearTimeout(timer);
 	});
 	const hitDate = (at: number) =>
