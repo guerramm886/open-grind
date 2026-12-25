@@ -56,6 +56,7 @@
 			await sendMessage({
 				toUserId: target,
 				message: { type: "Text", body: { text: greeting.message.trim() } },
+				startsChat: true,
 			});
 			// Photos as configured: with photos if there are any, none otherwise.
 			for (const item of greeting.photos) {

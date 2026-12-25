@@ -440,7 +440,7 @@ export class ConversationState {
 				toast.error("Grindr rechazó el mensaje", {
 					id: "send-refused",
 					description:
-						"No es la app: Grindr no le permite a esta cuenta escribirle a este perfil. Marcalo con la estrella y volvé a mandarlo.",
+						"No es la app: Grindr no le permite a esta cuenta escribirle a este perfil, ni marcándolo como favorito.",
 				});
 			}
 			if (
@@ -477,6 +477,9 @@ export class ConversationState {
 				toUserId: this.profile!.profileId,
 				message,
 				replyToMessageId,
+				startsChat: !this.messages.some(
+					(m) => m.senderId !== this.ourProfileId,
+				),
 			});
 			if (this.#destroyed) return;
 			const msg = findOptimistic();
