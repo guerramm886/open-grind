@@ -1,6 +1,7 @@
 /* eslint max-lines: ["error", { "max": 602, "skipBlankLines": true, "skipComments": true }] -- Keep the fetch snapshot beside its reconciliation. */
 
 import { createContext } from "svelte";
+import { toast } from "svelte-sonner";
 
 import { showErrorToast } from "$lib/api/error-toast";
 import { errorUrn } from "$lib/api/error-urn";
@@ -435,6 +436,13 @@ export class ConversationState {
 				`Failed to send message${urn === null ? "" : ` (${urn})`}`,
 				error,
 			);
+			if (urn === "urn:gr:err:unauthorized_action") {
+				toast.error("Grindr rechazó el mensaje", {
+					id: "send-refused",
+					description:
+						"No es la app: Grindr no le permite a esta cuenta escribirle a este perfil. Marcalo con la estrella y volvé a mandarlo.",
+				});
+			}
 			if (
 				!this.#destroyed &&
 				typeof delivery.message !== "function" &&
